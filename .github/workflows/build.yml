@@ -1,0 +1,108 @@
+name: Build
+
+# Every push builds the exe on a real Windows machine, runs the UI tests, and launches the app.
+# Pushing a tag like v1.0.0 also publishes PulseNotch.exe as a GitHub Release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Frontend - install and build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Frontend - Playwright (1080p + 1440p)
+        working-directory: frontend
+        env:
+          PW_SOFTWARE_GL: "1" # hosted runners have no GPU
+        run: |
+          npx playwright install chromium
+          npx playwright test
+
+      - name: Host - publish single-file exe
+        run: |
+          dotnet publish src/PulseNotch.Host/PulseNotch.Host.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
+          Copy-Item artifacts/publish/PulseNotch.exe ./PulseNotch.exe
+          "{0:N1} MB" -f ((Get-Item ./PulseNotch.exe).Length / 1MB)
+
+      - name: Smoke test - self-test
+        run: |
+          $p = Start-Process ./PulseNotch.exe -ArgumentList '--selftest' -PassThru -Wait
+          Get-Content "$env:TEMP\pulsenotch-selftest.json"
+          if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
+
+      - name: Smoke test - launch, stay up, no errors
+        run: |
+          $log = "$env:APPDATA\PulseNotch\pulsenotch.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $p = Start-Process ./PulseNotch.exe -PassThru
+          Start-Sleep -Seconds 20
+          $p.Refresh()
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.HasExited) { throw "PulseNotch exited after launch (code $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern ' ERROR ' -Quiet)) { throw 'PulseNotch logged errors on launch' }
+
+      - name: Screenshot - open the island on the runner's desktop
+        continue-on-error: true # a picture for humans, not a gate
+        run: |
+          # Live glass hides PulseNotch from screen capture, so turn it off for this shot.
+          New-Item -ItemType Directory -Force "$env:APPDATA\PulseNotch" | Out-Null
+          '{ "version": 1, "notch": { "liveGlass": false } }' | Set-Content "$env:APPDATA\PulseNotch\config.json"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type 'using System.Runtime.InteropServices; public static class Cur { [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); }'
+          $p = Start-Process ./PulseNotch.exe -PassThru
+          Start-Sleep -Seconds 12
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          [Cur]::SetCursorPos([int]($b.Width / 2), 12) | Out-Null
+          Start-Sleep -Seconds 3
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\runner-desktop.png")
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PulseNotch
+          path: |
+            PulseNotch.exe
+            runner-desktop.png
+            frontend/playwright-report/
+          if-no-files-found: ignore
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PulseNotch.exe
+          generate_release_notes: true

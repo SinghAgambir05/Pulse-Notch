@@ -1,0 +1,576 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// Console noise that isn't ours: Chromium's WebGPU probe and SwiftShader driver notes are
+// warnings, never errors, so the zero-error assertion below stays strict on everything else.
+function trackErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  return errors;
+}
+
+type Mock = {
+  setMicInUse(v: boolean): void;
+  setGame(active: boolean, mode?: "full" | "slim" | "hidden", admin?: boolean): void;
+  addShelfFile(name: string, size?: number): void;
+  phoneProgress(p: number): void;
+  hover(inside: boolean): void;
+};
+const mock = async (page: Page, fn: string, ...args: unknown[]) => {
+  // The mock bridge loads asynchronously; views that render before state (wallpaper) need the wait.
+  await page.waitForFunction(() => !!(window as unknown as { __pulseMock?: unknown }).__pulseMock);
+  return page.evaluate(([f, a]) => ((window as unknown as { __pulseMock: Record<string, (...x: unknown[]) => void> }).__pulseMock[f as string])(...(a as unknown[])), [fn, args] as const);
+};
+
+async function notchClip(page: Page) {
+  const vw = page.viewportSize()!.width;
+  return { x: vw / 2 - 360, y: 0, width: 720, height: 360 };
+}
+
+async function waitSettled(page: Page) {
+  // The morph spring is done when the notch's geometry hasn't changed for at least 3 frames
+  // AND 200 ms. Time-based, so a slow renderer only makes this take longer, never fail.
+  // State is per call (fresh object), so a previous call's "stable since" can't leak in and
+  // return before a just-triggered animation has started.
+  await page.waitForTimeout(50); // let the triggering event render and the spring start
+  const handle = await page.evaluateHandle(() => ({ last: "", frames: 0, since: 0 }));
+  await page.waitForFunction(
+    (st) => {
+      const el = document.querySelector('[data-testid="notch"]');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const key = `${r.width.toFixed(1)}x${r.height.toFixed(1)}`;
+      const now = performance.now();
+      if (st.last !== key) {
+        st.last = key;
+        st.frames = 0;
+        st.since = now;
+        return false;
+      }
+      st.frames += 1;
+      return st.frames >= 3 && now - st.since >= 200;
+    },
+    handle,
+    { polling: "raf", timeout: 20_000 },
+  );
+  await handle.dispose();
+}
+
+// Stress mode: PW_CPU_THROTTLE=4 slows the renderer like a busy or GPU-less machine.
+test.beforeEach(async ({ page }) => {
+  const rate = Number(process.env.PW_CPU_THROTTLE || 0);
+  if (rate > 1) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+  }
+});
+
+test.describe("notch", () => {
+  test("full expand → interact → collapse cycle with zero console errors", async ({ page }, info) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    const notch = page.getByTestId("notch");
+    await expect(page.getByTestId("pill-media")).toBeVisible();
+    await waitSettled(page);
+    const collapsed = await notch.boundingBox();
+    expect(collapsed!.width).toBeCloseTo(196, 0);
+    expect(collapsed!.height).toBeCloseTo(36, 0);
+    // Docked top-centre.
+    expect(Math.abs(collapsed!.x + collapsed!.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(1.5);
+    await page.screenshot({ path: `screenshots/${info.project.name}-collapsed.png`, clip: await notchClip(page) });
+
+    // Expand on hover.
+    await notch.hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    const open = await notch.boundingBox();
+    expect(open!.width).toBeCloseTo(560, 0);
+    await page.screenshot({ path: `screenshots/${info.project.name}-expanded.png`, clip: await notchClip(page) });
+
+    // Media: pause, next, scrub.
+    await page.getByTestId("media-playpause").click();
+    await expect(page.getByTestId("media-playpause")).toHaveAttribute("aria-label", "Play");
+    await page.getByTestId("media-next").click();
+    await expect(page.getByRole("heading", { name: "Copper Wire" })).toBeVisible();
+    const bar = await page.getByTestId("scrubber").boundingBox();
+    await page.mouse.click(bar!.x + bar!.width / 2, bar!.y + bar!.height / 2);
+    await expect(page.getByTestId("scrubber")).toHaveAttribute("aria-valuenow", /^(9[0-9]|8[89])$/);
+
+    // Clipboard: pin, re-copy.
+    await page.getByTestId("tab-clipboard").click();
+    await expect(page.getByTestId("clipboard-panel")).toBeVisible();
+    const rows = page.getByTestId("clip-row");
+    await expect(rows).toHaveCount(4);
+    await rows.nth(1).hover();
+    await rows.nth(1).getByTestId("clip-pin").click();
+    await expect(rows.nth(0).getByTestId("clip-pin")).toHaveAttribute("aria-pressed", "true");
+    await rows.nth(2).getByRole("button", { name: /^Copy again/ }).click();
+    await expect(page.getByText("Copied to clipboard")).toBeVisible();
+    await page.screenshot({ path: `screenshots/${info.project.name}-clipboard.png`, clip: await notchClip(page) });
+
+    // Shelf: drop a file (mocked), send to phone → QR, progress, stop.
+    await page.getByTestId("tab-shelf").click();
+    await expect(page.getByTestId("shelf-empty")).toBeVisible();
+    await mock(page, "addShelfFile", "lab-report-final.pdf", 1_830_000);
+    await mock(page, "addShelfFile", "holiday.jpg", 4_200_000);
+    await expect(page.getByTestId("shelf-item")).toHaveCount(2);
+    await page.screenshot({ path: `screenshots/${info.project.name}-shelf.png`, clip: await notchClip(page) });
+    await page.getByTestId("shelf-item").first().hover();
+    await page.getByTestId("shelf-send").first().click();
+    await expect(page.getByTestId("phone-qr")).toBeVisible();
+    await expect(page.getByTestId("phone-status")).toContainText("Same Wi-Fi only");
+    await page.screenshot({ path: `screenshots/${info.project.name}-phone-qr.png`, clip: await notchClip(page) });
+    await mock(page, "phoneProgress", 0.4);
+    await expect(page.getByTestId("phone-status")).toContainText("40%");
+    await mock(page, "phoneProgress", 1);
+    await expect(page.getByTestId("phone-status")).toContainText("Sent");
+    await page.getByTestId("phone-stop").click();
+    await expect(page.getByTestId("shelf-panel")).toBeVisible();
+
+    // Alerts: plain exe shows the packaging notice, never an empty failure.
+    await page.getByTestId("tab-alerts").click();
+    await expect(page.getByTestId("alerts-unavailable")).toHaveAttribute("data-access", "needs-packaging");
+    await expect(page.getByText("needs packaging")).toBeVisible();
+
+    // Mic: mute from the card, call timer while in use.
+    await page.getByTestId("mic-toggle").click();
+    await expect(page.getByTestId("mic-toggle")).toHaveAttribute("aria-pressed", "true");
+    await mock(page, "setMicInUse", true);
+    await expect(page.getByTestId("call-timer")).toHaveText(/^1:2\d$/);
+    await page.screenshot({ path: `screenshots/${info.project.name}-mic.png`, clip: await notchClip(page) });
+
+    // Collapse by leaving.
+    await page.mouse.move(10, page.viewportSize()!.height - 10);
+    await expect(page.getByTestId("card")).toBeHidden();
+    await expect(page.getByTestId("pill-muted")).toBeVisible();
+    await waitSettled(page);
+    const back = await notch.boundingBox();
+    expect(back!.width).toBeCloseTo(260, 0); // status width while muted
+    await page.screenshot({ path: `screenshots/${info.project.name}-collapsed-muted.png`, clip: await notchClip(page) });
+
+    // Escape also collapses.
+    await notch.hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("card")).toBeHidden();
+
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("collapse settles faster than expand", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("pill")).toBeVisible();
+    await waitSettled(page);
+    const timeTo = async (action: () => Promise<void>, target: number) => {
+      const t0 = await page.evaluate(() => performance.now());
+      await action();
+      return page.evaluate(
+        ([t, start]) =>
+          new Promise<number>((resolve) => {
+            const el = document.querySelector('[data-testid="notch"]')!;
+            const check = () => {
+              const w = el.getBoundingClientRect().width;
+              if (Math.abs(w - t) < 0.5) resolve(performance.now() - start);
+              else requestAnimationFrame(check);
+            };
+            check();
+          }),
+        [target, t0] as const,
+      );
+    };
+    const expandMs = await timeTo(() => page.getByTestId("pill").click(), 560);
+    await waitSettled(page);
+    const collapseMs = await timeTo(() => page.keyboard.press("Escape"), 196);
+    console.log(`expand ${expandMs.toFixed(0)}ms, collapse ${collapseMs.toFixed(0)}ms`);
+    expect(collapseMs).toBeLessThan(expandMs);
+  });
+
+  test("idle: no animation frames while collapsed and paused", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("pill")).toBeVisible();
+    await page.getByTestId("pill").click();
+    await page.getByTestId("media-playpause").click(); // pause
+    await page.keyboard.press("Escape");
+    await page.mouse.move(5, 500);
+    await waitSettled(page);
+    await page.waitForTimeout(1200); // let glass settle frames and content exits finish
+    const frames = await page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          let n = 0;
+          const orig = window.requestAnimationFrame.bind(window);
+          window.requestAnimationFrame = (cb) => {
+            n++;
+            return orig(cb);
+          };
+          setTimeout(() => resolve(n), 2000);
+        }),
+    );
+    // Allow a couple of stray scheduler frames; a live render loop would be ~120.
+    expect(frames).toBeLessThanOrEqual(4);
+  });
+
+  test("game strip: full, slim, hidden; FPS needs admin", async ({ page }, info) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await expect(page.getByTestId("pill")).toBeVisible();
+
+    await mock(page, "setGame", true, "full", false);
+    await expect(page.getByTestId("game-strip")).toHaveAttribute("data-mode", "full");
+    await expect(page.getByTestId("game-fps")).toHaveText("--");
+    await waitSettled(page);
+    await page.screenshot({ path: `screenshots/${info.project.name}-game-full.png`, clip: await notchClip(page) });
+
+    await mock(page, "setGame", true, "full", true);
+    await expect(page.getByTestId("game-fps")).toHaveText("237");
+
+    await mock(page, "setGame", true, "slim", true);
+    await expect(page.getByTestId("game-strip")).toHaveAttribute("data-mode", "slim");
+    await waitSettled(page);
+    expect((await page.getByTestId("notch").boundingBox())!.width).toBeCloseTo(220, 0);
+
+    await mock(page, "setGame", true, "hidden", true);
+    await expect(page.getByTestId("game-strip")).toBeHidden();
+    await expect(page.getByTestId("notch")).toHaveAttribute("data-mode", "hidden");
+
+    await mock(page, "setGame", false);
+    await expect(page.getByTestId("pill")).toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("notifications: dismiss one, clear all (packaged build)", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?notif=ok");
+    await page.getByTestId("pill").click();
+    await page.getByTestId("tab-alerts").click();
+    await expect(page.getByTestId("alert-row")).toHaveCount(2);
+    await page.getByTestId("alert-dismiss").first().click();
+    await expect(page.getByTestId("alert-row")).toHaveCount(1);
+    await page.getByRole("button", { name: "Clear all" }).click();
+    await expect(page.getByTestId("alerts-empty")).toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("native file drag: expands to shelf, drop adds, leave collapses", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await expect(page.getByTestId("pill")).toBeVisible();
+    await mock(page, "nativeDrag", "enter");
+    await expect(page.getByTestId("shelf-empty")).toContainText("Drop to hold here");
+    await mock(page, "nativeDrag", "drop", ["slides.pptx"]);
+    await expect(page.getByTestId("shelf-item")).toHaveCount(1);
+    await mock(page, "nativeDrag", "enter");
+    await mock(page, "nativeDrag", "leave");
+    await page.mouse.move(5, 600);
+    await expect(page.getByTestId("card")).toBeHidden();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("host hover event expands and collapses", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("pill")).toBeVisible();
+    await mock(page, "hover", true);
+    await expect(page.getByTestId("card")).toBeVisible();
+    await mock(page, "hover", false);
+    await expect(page.getByTestId("card")).toBeHidden();
+  });
+});
+
+test.describe("settings", () => {
+  test("toggles, hotkey, startup, game rules", async ({ page }, info) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    await expect(page.getByTestId("settings")).toBeVisible();
+    await page.screenshot({ path: `screenshots/${info.project.name}-settings.png`, fullPage: false });
+
+    const startup = page.getByTestId("startup-switch");
+    await expect(startup).toHaveAttribute("aria-checked", "false");
+    await startup.click();
+    await expect(startup).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("Registered in Startup apps")).toBeVisible();
+    await startup.click();
+    await expect(startup).toHaveAttribute("aria-checked", "false");
+
+    await page.getByTestId("hotkey-input").click();
+    await page.keyboard.press("Control+Shift+K");
+    await expect(page.getByTestId("hotkey-input")).toHaveText("Ctrl+Shift+K");
+
+    await page.getByLabel("Game process name").fill("eldenring");
+    await page.getByRole("button", { name: "Add rule" }).click();
+    await expect(page.getByTestId("game-rules")).toContainText("eldenring.exe");
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+});
+
+test.describe("taskbar", () => {
+  test("renders apps, media widget and clock", async ({ page }, info) => {
+    const errors = trackErrors(page);
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 48 });
+    await page.goto("/?view=taskbar");
+    await expect(page.getByTestId("taskbar")).toBeVisible();
+    await expect(page.getByTestId("taskbar-app")).toHaveCount(5);
+    await expect(page.getByTestId("taskbar-media")).toBeVisible();
+    await page.getByTestId("taskbar-app").nth(3).click();
+    await expect(page.getByTestId("taskbar-app").nth(3)).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: `screenshots/${info.project.name}-taskbar.png` });
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+});
+
+/* ======================= v2 features (appended) ======================= */
+
+test.describe("v2: volume & brightness HUD", () => {
+  test("HUD appears on a level change and auto-dismisses", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await expect(page.getByTestId("pill-media")).toBeVisible();
+
+    // The shipped dismiss delay is 1.5 s. Stretch it for this test so slow machines can assert
+    // what's on screen before it leaves; auto-dismiss itself is still checked below.
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--hud-dismiss-ms").trim())).toBe("1500");
+    await page.addStyleTag({ content: ":root { --hud-dismiss-ms: 8000 }" });
+
+    await mock(page, "volumeKey", 0.42);
+    await expect(page.locator('[data-testid="hud"][data-kind="volume"]')).toContainText("42");
+    await waitSettled(page);
+    expect((await page.getByTestId("notch").boundingBox())!.width).toBeCloseTo(260, 0);
+    await expect(page.getByTestId("hud")).toBeHidden({ timeout: 30_000 }); // auto-dismiss
+    await expect(page.getByTestId("pill-media")).toBeVisible();
+
+    await mock(page, "brightnessKey", 35);
+    await expect(page.locator('[data-testid="hud"][data-kind="brightness"]')).toContainText("35");
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("Levels module sets volume; unsupported display says so", async ({ page }) => {
+    await page.goto("/?brightness=unsupported");
+    await page.getByTestId("pill").click();
+    await page.getByTestId("tab-levels").click();
+    await expect(page.getByTestId("levels-panel")).toBeVisible();
+    await expect(page.getByTestId("brightness-unsupported")).toContainText("unsupported on this display");
+    await page.getByTestId("volume-slider").focus();
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect(page.getByTestId("volume-slider")).toHaveAttribute("aria-valuenow", "60");
+    await expect(page.getByTestId("hud-chip")).toBeVisible(); // HUD shows inline while the card is open
+  });
+});
+
+test.describe("v2: phone as trackpad", () => {
+  test("shelf offers a trackpad QR on the same phone flow", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("pill").click();
+    await page.getByTestId("tab-shelf").click();
+    await page.getByTestId("start-trackpad").click();
+    await expect(page.getByTestId("phone-qr")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Phone as trackpad" })).toBeVisible();
+    await mock(page, "trackpadConnected");
+    await expect(page.getByTestId("phone-status")).toContainText("Connected");
+    await page.getByTestId("phone-stop").click();
+    await expect(page.getByTestId("shelf-empty")).toBeVisible();
+  });
+
+  test("trackpad page loads and sends moves and taps over its socket", async ({ page }) => {
+    const errors = trackErrors(page);
+    const sent: string[] = [];
+    await page.routeWebSocket(/\/ws$/, (ws) => {
+      ws.onMessage((m) => void sent.push(String(m)));
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/trackpad.html");
+    await expect(page.getByTestId("trackpad-status")).toHaveText("Connected to your PC");
+    const box = (await page.getByTestId("trackpad-surface").boundingBox())!;
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 60, cy + 30, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => sent.some((m) => m.startsWith('{"t":"m"'))).toBe(true);
+    await page.mouse.click(cx, cy); // quick tap
+    await expect.poll(() => sent.includes('{"t":"c","b":"l"}')).toBe(true);
+    await page.getByTestId("trackpad-right").click();
+    await expect.poll(() => sent.includes('{"t":"c","b":"r"}')).toBe(true);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+});
+
+test.describe("v2: video wallpaper", () => {
+  test("Settings: choosing a video turns the toggle on; it reflects config", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    const sw = page.getByTestId("wallpaper-switch");
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByTestId("wallpaper-path")).toHaveText("None chosen");
+    await page.getByTestId("wallpaper-pick").click();
+    await expect(page.getByTestId("wallpaper-path")).toHaveText("aurora-loop.mp4");
+    await expect(sw).toHaveAttribute("aria-checked", "true");
+    await sw.click();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await page.getByTestId("clock-switch").click();
+    await expect(page.getByTestId("clock-switch")).toHaveAttribute("aria-checked", "true");
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("wallpaper view plays and pauses when the host says so", async ({ page }) => {
+    await page.route("https://wallpaper.pulsenotch.app/**", (r) => r.fulfill({ status: 204 }));
+    await page.goto("/?view=wallpaper");
+    await mock(page, "wallpaper", "https://wallpaper.pulsenotch.app/aurora-loop.mp4", true);
+    await expect(page.getByTestId("wallpaper-video")).toHaveAttribute("src", /aurora-loop\.mp4$/);
+    await expect(page.getByTestId("wallpaper")).toHaveAttribute("data-playing", "true");
+    await mock(page, "wallpaper", "https://wallpaper.pulsenotch.app/aurora-loop.mp4", false); // lock / fullscreen
+    await expect(page.getByTestId("wallpaper")).toHaveAttribute("data-playing", "false");
+  });
+
+  test("desktop clock view renders day, date and time", async ({ page }) => {
+    await page.setViewportSize({ width: 260, height: 112 });
+    await page.goto("/?view=clock");
+    await expect(page.getByTestId("desk-clock")).toContainText(/\d{1,2}:\d{2}/);
+  });
+});
+
+test.describe("v2: pop-out tiles", () => {
+  test("drag a module out of the island, then fold it back in", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await page.getByTestId("pill").click();
+    await expect(page.getByTestId("tab-media")).toBeVisible();
+    await waitSettled(page);
+    const handle = page.getByTestId("detach-handle").last(); // the panel's grip (first is the mic's)
+    const hb = (await handle.boundingBox())!;
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 10, hb.y + 30, { steps: 3 });
+    await expect(page.getByTestId("detach-hint")).toHaveAttribute("data-outside", "false");
+    await page.mouse.move(hb.x - 200, hb.y + 420, { steps: 6 });
+    await expect(page.getByTestId("detach-hint")).toHaveAttribute("data-outside", "true");
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __detached?: string[] }).__detached)).toEqual(["media"]);
+
+    // Dropping outside leaves the pointer outside, so the card collapses. Reopen and check the card.
+    // Hovering the island opens it (or keeps it open); the pointer stays inside while we check the card.
+    const reopen = async () => {
+      await page.getByTestId("notch").hover();
+      await expect(page.getByTestId("card")).toBeVisible();
+    };
+    await reopen();
+    await expect(page.getByTestId("tab-clipboard")).toBeVisible();
+    await expect(page.getByTestId("tab-media")).toHaveCount(0); // lives in its own window now
+
+    await mock(page, "attach", "media");
+    await reopen();
+    await expect(page.getByTestId("tab-media")).toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("tiles read back from config at startup; tile window returns itself", async ({ page }) => {
+    await page.goto("/?tiles=media,mic");
+    await page.getByTestId("pill").click();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await expect(page.getByTestId("tab-media")).toBeHidden();
+    await expect(page.getByTestId("mic-toggle")).toBeHidden();
+
+    await page.goto("/?view=tile&module=media&tiles=media");
+    await expect(page.getByTestId("tile")).toHaveAttribute("data-module", "media");
+    await expect(page.getByTestId("media-panel")).toBeVisible();
+    await page.getByTestId("tile-return").click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __detached?: string[] }).__detached)).toEqual([]);
+  });
+});
+
+test.describe("v2: appearance material", () => {
+  // Count every attempt to create a GPU context, from the first script on.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __gpuContexts: string[] };
+      w.__gpuContexts = [];
+      const orig = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        if (/webgl|webgpu/.test(type)) w.__gpuContexts.push(type);
+        return (orig as (...a: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof orig;
+      const gpu = (navigator as unknown as { gpu?: { requestAdapter: (...a: unknown[]) => unknown } }).gpu;
+      if (gpu) {
+        const req = gpu.requestAdapter.bind(gpu);
+        gpu.requestAdapter = (...a: unknown[]) => {
+          w.__gpuContexts.push("webgpu-adapter");
+          return req(...a);
+        };
+      }
+    });
+  });
+  const contexts = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as { __gpuContexts: string[] }).__gpuContexts.length);
+
+  for (const m of ["acrylic", "solid"] as const) {
+    test(`${m}: paints with no WebGL/WebGPU context`, async ({ page }, info) => {
+      const errors = trackErrors(page);
+      await page.goto(`/?material=${m}`);
+      await expect(page.locator("html")).toHaveAttribute("data-material", m);
+      await page.getByTestId("pill").click();
+      await expect(page.getByTestId("card")).toBeVisible();
+      await waitSettled(page);
+      await page.waitForTimeout(500);
+      expect(await contexts(page)).toBe(0);
+      expect(await page.locator("canvas[data-liquid-ignore]").count()).toBe(0);
+      await page.screenshot({ path: `screenshots/${info.project.name}-material-${m}.png`, clip: { x: page.viewportSize()!.width / 2 - 360, y: 0, width: 720, height: 360 } });
+      expect(errors, errors.join("\n")).toEqual([]);
+    });
+  }
+
+  test("glass → solid tears the WebGL canvas down", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-material", "glass");
+    await expect.poll(() => contexts(page), { timeout: 60_000 }).toBeGreaterThan(0);
+    await mock(page, "setMaterial", "solid");
+    await expect(page.locator("html")).toHaveAttribute("data-material", "solid");
+    await expect(page.locator("canvas[data-liquid-ignore]")).toHaveCount(0);
+  });
+
+  test("Settings: material picker", async ({ page }) => {
+    await page.goto("/?view=settings");
+    await page.getByRole("radio", { name: "Acrylic" }).click();
+    await expect(page.getByRole("radio", { name: "Acrylic" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("a CSS blur only, no WebGL")).toBeVisible();
+  });
+});
+
+/* ======================= Live glass (appended) ======================= */
+test.describe("live glass", () => {
+  test("desktop capture shows only inside the island and follows the morph", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    const bd = page.getByTestId("notch-backdrop");
+    await expect(bd).toHaveAttribute("data-has-image", "true");
+    const clipOf = () => bd.evaluate((el) => (el as HTMLElement).style.clipPath);
+    await expect.poll(clipOf).toMatch(/^inset\(/);
+    await waitSettled(page);
+    // The visible strip of desktop is exactly the island's footprint (insets are relative to the backdrop box).
+    const box = (await bd.boundingBox())!;
+    const sideInset = async () => Math.round((box.width - (await page.getByTestId("notch").boundingBox())!.width) / 2);
+    // CSS may shorten inset(t r b l) to 1–3 values when sides are equal; expand it back.
+    const leftInset = async () => {
+      const v = (await clipOf()).replace(/^inset\(/, "").split(" round")[0].trim().split(/\s+/).map(parseFloat);
+      return Math.round(v.length >= 4 ? v[3] : v.length >= 2 ? v[1] : v[0]);
+    };
+    expect(await leftInset()).toBe(await sideInset()); // collapsed pill
+
+    await page.getByTestId("pill").click();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    expect(await leftInset()).toBe(await sideInset()); // open card
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("brighter desktop behind → stronger dye for legibility", async ({ page }) => {
+    await page.goto("/");
+    const dye = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--glass-dye-alpha")));
+    await mock(page, "backdrop", 0.1);
+    await expect.poll(dye).toBeLessThan(0.3);
+    await mock(page, "backdrop", 0.9);
+    await expect.poll(dye).toBeGreaterThan(0.65);
+  });
+
+  test("turning live glass off removes the captured desktop", async ({ page }) => {
+    await page.goto("/?view=settings");
+    await page.getByTestId("live-glass-switch").click();
+    await expect(page.getByTestId("live-glass-switch")).toHaveAttribute("aria-checked", "false");
+  });
+});

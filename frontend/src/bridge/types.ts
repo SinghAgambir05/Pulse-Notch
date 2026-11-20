@@ -1,0 +1,220 @@
+// Shared contract between the C# host (PulseNotch.Host/Bridge) and the web layer.
+// Keep in sync with src/PulseNotch.Host/Bridge/Models.cs.
+
+export interface NowPlaying {
+  title: string;
+  artist: string;
+  album: string;
+  app: string;
+  artwork: string | null; // data: URL
+  isPlaying: boolean;
+  position: number; // seconds at `updatedAt`
+  duration: number; // seconds, 0 = unknown
+  updatedAt: number; // epoch ms
+  canSeek: boolean;
+  canNext: boolean;
+  canPrev: boolean;
+}
+
+export interface MicState {
+  available: boolean;
+  muted: boolean;
+  inUse: boolean;
+  inUseSince: number | null; // epoch ms
+  deviceName: string;
+  hotkey: string;
+}
+
+export type ClipKind = "text" | "image" | "files";
+export interface ClipItem {
+  id: string;
+  kind: ClipKind;
+  preview: string; // text excerpt, file names, or data: URL thumbnail
+  sourceProcess: string;
+  pinned: boolean;
+  copiedAt: number;
+}
+
+export interface ShelfItem {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+  ext: string;
+}
+
+export type PhoneShareStatus = "idle" | "waiting" | "downloading" | "connected" | "done" | "expired" | "error";
+export interface PhoneShare {
+  kind: "file" | "trackpad";
+  status: PhoneShareStatus;
+  url: string | null;
+  fileName: string | null;
+  expiresAt: number | null;
+  progress: number; // 0..1
+  error: string | null;
+}
+
+export type NotificationAccess = "ok" | "needs-packaging" | "denied" | "unsupported";
+export interface MirroredNotification {
+  id: string;
+  app: string;
+  title: string;
+  body: string;
+  time: number;
+}
+export interface NotificationsState {
+  access: NotificationAccess;
+  items: MirroredNotification[];
+}
+
+export type GameMode = "full" | "slim" | "hidden";
+export interface GameState {
+  active: boolean;
+  app: string;
+  mode: GameMode;
+  fps: number | null;
+  fpsUnavailableReason: "needs-admin" | "no-present" | null;
+  cpu: number | null; // %
+  gpu: number | null; // %
+  ramUsedGb: number | null;
+  ramTotalGb: number | null;
+}
+
+export interface TaskbarApp {
+  id: string; // pinned: shortcut path; open: hwnd as string
+  name: string;
+  icon: string | null; // data: URL
+  open: boolean;
+  active: boolean;
+  pinned: boolean;
+}
+
+export interface LevelsState {
+  volume: number; // 0..1, default playback device
+  muted: boolean;
+  brightness: number | null; // 0..100; null when the display can't be set
+  brightnessSupported: boolean;
+}
+
+export type TileModule = "media" | "mic" | "clipboard" | "levels";
+export interface DetachedTile {
+  module: TileModule;
+  x: number; // physical screen px
+  y: number;
+}
+export type Material = "glass" | "acrylic" | "solid";
+
+export interface GameRule {
+  process: string;
+  mode: GameMode;
+}
+
+export interface Config {
+  version: number;
+  notch: { enabled: boolean; expandOnHover: boolean; liveGlass: boolean };
+  media: { enabled: boolean };
+  mic: { enabled: boolean; hotkey: string; showCallTimer: boolean };
+  clipboard: { enabled: boolean; maxItems: number; excludedProcesses: string[] };
+  shelf: { enabled: boolean; phoneShareMinutes: number };
+  notifications: { enabled: boolean };
+  game: { enabled: boolean; defaultMode: GameMode; rules: GameRule[] };
+  taskbar: { enabled: boolean };
+  startWithWindows: boolean;
+  firstRunPromptShown: boolean;
+  hud: { enabled: boolean; brightnessUpHotkey: string; brightnessDownHotkey: string };
+  wallpaper: { enabled: boolean; path: string };
+  deskClock: { enabled: boolean };
+  detachedTiles: DetachedTile[];
+  appearanceMaterial: Material;
+}
+
+export interface AppState {
+  media: NowPlaying | null;
+  mic: MicState;
+  clipboard: ClipItem[];
+  shelf: ShelfItem[];
+  phone: PhoneShare;
+  notifications: NotificationsState;
+  game: GameState;
+  taskbar: TaskbarApp[];
+  config: Config;
+  levels: LevelsState;
+  isAdmin: boolean;
+  startupRegistered: boolean;
+}
+
+// Events the host pushes with PostWebMessageAsJson: { type, payload }.
+export type HostEvent =
+  | { type: "state"; payload: AppState }
+  | { type: "media"; payload: NowPlaying | null }
+  | { type: "mic"; payload: MicState }
+  | { type: "clipboard"; payload: ClipItem[] }
+  | { type: "shelf"; payload: ShelfItem[] }
+  | { type: "phone"; payload: PhoneShare }
+  | { type: "notifications"; payload: NotificationsState }
+  | { type: "game"; payload: GameState }
+  | { type: "taskbar"; payload: TaskbarApp[] }
+  | { type: "config"; payload: Config }
+  | { type: "startup"; payload: { registered: boolean } }
+  | { type: "hover"; payload: { inside: boolean } }
+  | { type: "drag"; payload: { state: "enter" | "leave" | "drop" } }
+  | { type: "volume-changed"; payload: { level: number; muted: boolean } }
+  | { type: "brightness-changed"; payload: { level: number | null; supported: boolean } }
+  | { type: "wallpaper"; payload: { src: string | null; playing: boolean } }
+  /** Desktop pixels behind the notch window (the window itself excluded), plus their brightness 0..1. */
+  | { type: "backdrop"; payload: { src: string; lum: number } }
+  | { type: "firstRun"; payload: Record<string, never> };
+
+// Methods exposed via AddHostObjectToScript("pulse", ...). All return Promises in JS.
+// Complex values cross as JSON strings to avoid COM marshalling surprises.
+export interface NativeApi {
+  GetState(): Promise<string>;
+  GetNowPlaying(): Promise<string>;
+  MediaPlayPause(): Promise<void>;
+  MediaNext(): Promise<void>;
+  MediaPrevious(): Promise<void>;
+  MediaSeek(seconds: number): Promise<void>;
+  ToggleMicMute(): Promise<boolean>;
+  GetClipboardHistory(): Promise<string>;
+  ClipboardRecopy(id: string): Promise<void>;
+  ClipboardSetPinned(id: string, pinned: boolean): Promise<void>;
+  ClipboardDelete(id: string): Promise<void>;
+  ClipboardExcludeProcess(process: string): Promise<void>;
+  ClipboardClear(): Promise<void>;
+  ShelfRemove(id: string): Promise<void>;
+  ShelfBeginDragOut(id: string): Promise<void>;
+  SendFileToPhone(path: string): Promise<string>;
+  StopPhoneShare(): Promise<void>;
+  DismissNotification(id: string): Promise<void>;
+  ClearNotifications(): Promise<void>;
+  GetConfig(): Promise<string>;
+  SetConfig(json: string): Promise<void>;
+  SetStartWithWindows(enabled: boolean): Promise<boolean>;
+  SetExpanded(expanded: boolean): Promise<void>;
+  OpenSettings(): Promise<void>;
+  Quit(): Promise<void>;
+  TaskbarActivate(id: string): Promise<void>;
+  TaskbarOpenStart(): Promise<void>;
+  TaskbarOpenQuickSettings(): Promise<void>;
+  TaskbarOpenTray(): Promise<void>;
+  // v2
+  GetVolume(): Promise<number>;
+  SetVolume(level: number): Promise<void>;
+  GetBrightness(): Promise<string>;
+  SetBrightness(level: number): Promise<void>;
+  StartTrackpad(): Promise<string>;
+  InjectPointerMove(dx: number, dy: number): Promise<void>;
+  InjectClick(): Promise<void>;
+  PickWallpaperFile(): Promise<string>;
+  DetachTile(module: TileModule): Promise<void>;
+  AttachTile(module: TileModule): Promise<void>;
+  BeginTileMove(module: TileModule): Promise<void>;
+}
+
+// Messages the web layer posts with chrome.webview.postMessage.
+export type WebMessage =
+  | { type: "bounds"; x: number; y: number; w: number; h: number; dpr: number }
+  | { type: "shelfAdd" } // carries File objects via postMessageWithAdditionalObjects
+  | { type: "ready"; view: View };
+
+export type View = "notch" | "settings" | "taskbar" | "wallpaper" | "clock" | "tile";

@@ -1,0 +1,296 @@
+@import "@fontsource-variable/geist";
+@import "./styles/tokens.css";
+@import "tailwindcss";
+
+/* Map tokens into Tailwind utilities so classes read from tokens.css. */
+@theme inline {
+  --spacing: 4px;
+  --font-sans: var(--font-sans);
+
+  --color-ink-0: var(--ink-0);
+  --color-ink-1: var(--ink-1);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-glass: var(--glass-base);
+  --color-glass-solid: var(--glass-solid);
+  /* On clear glass, "raised" and "hover" are translucent white fills, not opaque greys. */
+  --color-raised: var(--fill-hover);
+  --color-hover: var(--fill-active);
+  --color-press: var(--fill-active);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok: var(--ok);
+
+  --text-2xs: var(--text-2xs);
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-md: var(--text-md);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+
+  --radius-row: var(--radius-row);
+  --radius-panel: var(--radius-panel);
+  --radius-art: var(--radius-art);
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+
+  --ease-out: var(--ease-out);
+  --ease-in-out: var(--ease-in-out);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-body);
+    color: var(--ink-0);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "ss01", "cv11";
+    overflow: hidden;
+    user-select: none;
+  }
+  ::selection {
+    background: var(--selection);
+    color: var(--ink-0);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-row);
+  }
+  input,
+  textarea {
+    caret-color: var(--accent);
+    user-select: text;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--hairline-strong);
+    border-radius: var(--radius-control);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    cursor: default;
+  }
+}
+
+@layer components {
+  /* Numbers: Geist's own tabular figures (steady widths while values tick), not a mono face. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum", "ss01";
+    letter-spacing: 0;
+  }
+  /* Pressable: Emil — scale 0.97 on :active, 140ms strong ease-out, exact properties only. */
+  .pressable {
+    transition:
+      transform var(--dur-press) var(--ease-out),
+      background-color var(--dur-hover) ease,
+      color var(--dur-hover) ease;
+  }
+  .pressable:active:not(:disabled) {
+    transform: scale(var(--press-scale));
+  }
+  .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-control);
+    background: transparent;
+    border: 0;
+    color: var(--ink-1);
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: var(--fill-hover);
+    color: var(--ink-0);
+  }
+  .icon-btn:disabled {
+    color: var(--ink-3);
+  }
+  .row {
+    border-radius: var(--radius-row);
+    background: transparent;
+    transition: background-color var(--dur-hover) ease;
+  }
+  .row:hover {
+    background: var(--fill-hover);
+  }
+}
+
+/* ---------------- Notch ---------------- */
+@layer components {
+  .notch-pill,
+  .notch-shell {
+    position: fixed;
+    top: var(--notch-top);
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    overflow: hidden;
+  }
+  /* Glass shape. liquidGL takes over background/shadow on activation; until then (or if WebGL
+     is unavailable) this is the token glass. */
+  .notch-pill {
+    z-index: 10;
+    background-color: var(--glass-base);
+    backdrop-filter: blur(var(--blur-acrylic)) saturate(1.4);
+  }
+  /* Appearance materials. Glass = liquidGL takes over this element. Acrylic = CSS blur only.
+     Solid = flat token colour, no blur and no shader. */
+  [data-material="acrylic"] .notch-pill {
+    background-color: transparent;
+    backdrop-filter: none; /* the blurred real backdrop shows through instead */
+  }
+  [data-material="solid"] .notch-pill {
+    background-color: var(--notch-bg);
+    backdrop-filter: none;
+  }
+  /* Live UI layer. In Glass and Acrylic it carries only the adaptive dye and the rim light;
+     the material itself comes from the layer below. */
+  .notch-shell {
+    z-index: 20;
+    color: var(--ink-0);
+    text-shadow: var(--ink-shadow);
+    background: rgb(var(--glass-dye) / var(--glass-dye-alpha));
+    box-shadow: var(--glass-rim), var(--shadow-pill);
+    transition: background-color 400ms var(--ease-out);
+  }
+  .notch-shell[data-mode="expanded"] {
+    box-shadow: var(--glass-rim), var(--shadow-card);
+  }
+  /* Frosted interior, clear rim: once open, the area under the content is softly blurred so text
+     stays readable over busy windows, while the bevel keeps refracting crisply. */
+  .notch-shell::before {
+    content: "";
+    position: absolute;
+    inset: 7px;
+    border-radius: calc(var(--radius-card) - 7px);
+    backdrop-filter: blur(14px) saturate(1.5);
+    opacity: 0;
+    transition: opacity var(--dur-content) var(--ease-out);
+    pointer-events: none;
+  }
+  .notch-shell[data-mode="expanded"]::before {
+    opacity: 1;
+  }
+  [data-material="solid"] .notch-shell::before {
+    display: none;
+  }
+  [data-material="solid"] .notch-shell {
+    background: var(--notch-bg);
+    text-shadow: none;
+  }
+
+  /* The desktop behind the island, captured by the host (excluded from its own capture) and
+     shown only inside the island's footprint. Glass refracts it; Acrylic blurs it. */
+  /* Sized to the island's largest footprint (not the window), so a snapshot costs the same on any
+     screen. The image inside is the whole window's capture, offset so pixels line up with the desktop. */
+  .notch-backdrop {
+    --bd-w: calc(var(--notch-w-expanded) + 32px);
+    position: fixed;
+    top: 0;
+    left: calc(50% - var(--bd-w) / 2);
+    width: var(--bd-w);
+    height: calc(var(--notch-h-expanded) + var(--notch-top) + 16px);
+    overflow: hidden;
+    z-index: 2;
+    pointer-events: none;
+    clip-path: inset(100%);
+  }
+  .notch-backdrop > img {
+    position: absolute;
+    top: 0;
+    left: calc(var(--bd-w) / 2 - 50vw);
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+  }
+  [data-material="acrylic"] .notch-backdrop > img {
+    filter: blur(var(--blur-acrylic)) saturate(1.5);
+    transform: scale(1.04); /* hide the blur's soft edge */
+  }
+  [data-material="solid"] .notch-backdrop {
+    display: none;
+  }
+  .notch-ambient {
+    position: fixed;
+    z-index: 1;
+    top: calc(var(--notch-top) + 40px);
+    left: 0;
+    right: 0;
+    margin-inline: auto;
+    width: calc(var(--notch-w-expanded) - 120px);
+    height: calc(var(--notch-h-expanded) - 80px);
+    background-size: cover;
+    background-position: center;
+    filter: blur(28px) saturate(1.3);
+    opacity: 0;
+    transition: opacity var(--dur-ambient) var(--ease-out);
+    pointer-events: none;
+  }
+  .notch-ambient[data-on="true"] {
+    opacity: 0.55;
+  }
+
+  /* Level glyph in the collapsed pill. Composited transform only; rests when paused. */
+  .eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 12px;
+  }
+  .eq i {
+    display: block;
+    width: 3px;
+    height: 100%;
+    border-radius: 1px;
+    background: var(--accent);
+    transform-origin: 50% 100%;
+    transform: scaleY(0.35);
+  }
+  .eq.is-playing i {
+    animation: eq 900ms var(--ease-in-out) infinite alternate;
+  }
+  .eq.is-playing i:nth-child(2) { animation-duration: 700ms; animation-delay: -200ms; }
+  .eq.is-playing i:nth-child(3) { animation-duration: 1100ms; animation-delay: -450ms; }
+  @keyframes eq {
+    from { transform: scaleY(0.3); }
+    to { transform: scaleY(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .eq.is-playing i { animation: none; transform: scaleY(0.7); }
+  }
+
+  /* Dev/test only: stand-in desktop so the glass has something to refract in a browser. */
+  .preview-desktop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background-size: 100% 100%;
+  }
+}

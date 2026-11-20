@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 10.0.22621 gives the WinRT projections (media controls, notification listener). Runs on Windows 10 19041+. -->
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>PulseNotch</AssemblyName>
+    <RootNamespace>PulseNotch</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\PulseNotch.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>PulseNotch</Product>
+    <Company>PulseNotch (personal build)</Company>
+
+    <!-- Single self-contained exe -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
+    <!-- Lean host process -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- WebView2 host objects need built-in COM interop. -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Floating patch/minor versions: resolve the newest stable release at restore time. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.*" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.*" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.*" />
+    <!-- Brightness via WMI (WmiMonitorBrightness). Kept on the same major as LibreHardwareMonitorLib's
+         dependency (>= 10.0.2) so NuGet never sees a downgrade (NU1605). -->
+    <PackageReference Include="System.Management" Version="10.0.*" />
+  </ItemGroup>
+
+  <!-- The built frontend ships inside the exe. Run `npm run build` in ../../frontend first (build.ps1 does). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\frontend\dist\**\*" LogicalName="web/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The WebView2 package also hands us its WPF control, which drags in a second WindowsBase (MSB3277).
+       This app only uses the WinForms and Core APIs, so drop the WPF assembly. -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="EnsureFrontendBuilt" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('..\..\frontend\dist\index.html')" Text="frontend/dist is missing. Run build.ps1 (or `npm ci; npm run build` in frontend) first." />
+  </Target>
+
+</Project>
