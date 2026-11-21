@@ -47,6 +47,19 @@ public sealed class HostApi
 
     public void SetExpanded(bool expanded) => _app.Notch?.SetExpanded(expanded);
     public void SetLastTab(string id) => _app.SetLastTab(id);
+
+    // ---- Phase 2: lyrics, reminders, widget data, probes ----
+    public void RequestLyrics(string title, string artist, string album, double duration)
+    {
+        if (_app.Config.Media.Lyrics) _app.Lyrics.Request(title, artist, album, duration);
+    }
+    public void AddReminder(string text, double dueMs, string repeat) => _app.Reminders.Add(text, (long)dueMs, repeat);
+    public void SnoozeReminder(string id, int minutes) => _app.Reminders.Snooze(id, minutes);
+    public void DoneReminder(string id) => _app.Reminders.Done(id);
+    public void DeleteReminder(string id) => _app.Reminders.Delete(id);
+    public string GetData(string key) => _app.Data.Get(key);
+    public void SetData(string key, string json) => _app.Data.Set(key, json);
+    public void RunProbe(string requestId, string kind, string target) => _app.Probes.Run(requestId, kind, target);
     public string ListScreens() => JsonSerializer.Serialize(_app.ListScreens(), Json.Options);
     public void OpenSettings() => _app.ShowSettings();
     public void Quit() => _app.Quit();

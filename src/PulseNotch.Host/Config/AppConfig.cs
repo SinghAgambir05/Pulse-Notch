@@ -8,7 +8,8 @@ public sealed class AppConfig
 {
     public int Version { get; set; } = 1;
     public NotchSection Notch { get; set; } = new();
-    public ToggleSection Media { get; set; } = new();
+    public MediaSection Media { get; set; } = new();
+    public WidgetsSection Widgets { get; set; } = new();
     public MicSection Mic { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
     public ShelfSection Shelf { get; set; } = new();
@@ -71,8 +72,51 @@ public sealed class AppConfig
         /// <summary>Capture the desktop behind the island so Glass/Acrylic show it. Hides PulseNotch from screen capture.</summary>
         public bool LiveGlass { get; set; } = true;
     }
+    public sealed class MediaSection
+    {
+        public bool Enabled { get; set; } = true;
+        /// <summary>Synced lyrics from LRCLIB. Off until turned on; lookups only happen while on.</summary>
+        public bool Lyrics { get; set; }
+        /// <summary>Apps whose media never shows on the island (by display name, e.g. "Microsoft Edge").</summary>
+        public List<string> HiddenApps { get; set; } = new();
+        /// <summary>"line", "bar" or "dots".</summary>
+        public string ProgressStyle { get; set; } = "line";
+        /// <summary>Album colours glow behind the open card and along the pill's edge.</summary>
+        public bool ArtGlow { get; set; } = true;
+    }
+    public sealed class WidgetsSection
+    {
+        /// <summary>Widgets in the card's Widgets tab, in order. Kind + per-instance options.</summary>
+        public List<WidgetInstance> Items { get; set; } = new()
+        {
+            new() { Id = "w-clock", Kind = "clock" },
+            new() { Id = "w-weather", Kind = "weather" },
+            new() { Id = "w-focus", Kind = "focus" },
+            new() { Id = "w-todo", Kind = "todo" },
+        };
+        /// <summary>Place for weather, air quality and sun times. Empty = not set yet.</summary>
+        public string LocationName { get; set; } = "";
+        public double Latitude { get; set; }
+        public double Longitude { get; set; }
+        /// <summary>"c" or "f".</summary>
+        public string TempUnit { get; set; } = "c";
+        public int FocusMinutes { get; set; } = 25;
+        public int BreakMinutes { get; set; } = 5;
+    }
+    public sealed class WidgetInstance
+    {
+        public string Id { get; set; } = "";
+        public string Kind { get; set; } = "";
+        /// <summary>Free-form options for the kind (time zones, target date, host to ping, currencies…).</summary>
+        public Dictionary<string, string> Options { get; set; } = new();
+    }
+    public static readonly string[] WidgetKinds =
+    {
+        "clock", "worldclock", "weather", "air", "sun", "todo", "note", "countdown", "focus",
+        "calculator", "progress", "pcstats", "battery", "ping", "website", "currency", "uptime",
+    };
     public sealed class TabEntry { public string Id { get; set; } = ""; public bool Visible { get; set; } = true; }
-    public static readonly string[] TabIds = { "media", "clipboard", "shelf", "alerts", "levels" };
+    public static readonly string[] TabIds = { "media", "widgets", "clipboard", "shelf", "alerts", "levels" };
     public static readonly string[] Themes = { "glass", "candy", "acrylic", "black", "graphite", "white", "rose", "lavender", "peach", "sakura" };
     public sealed class ToggleSection { public bool Enabled { get; set; } = true; }
     public sealed class MicSection { public bool Enabled { get; set; } = true; public string Hotkey { get; set; } = "Ctrl+Alt+M"; public bool ShowCallTimer { get; set; } = true; }
@@ -85,6 +129,8 @@ public sealed class AppConfig
     public sealed class DetachedTile { public string Module { get; set; } = ""; public int X { get; set; } public int Y { get; set; } }
 
     public static readonly string[] TileModules = { "media", "mic", "clipboard", "levels" };
+    /// <summary>A pop-out tile: one of the island modules, or a single widget ("widget:&lt;id&gt;").</summary>
+    public bool IsTileModule(string m) => TileModules.Contains(m) || (m.StartsWith("widget:") && Widgets.Items.Any(w => "widget:" + w.Id == m));
 
     public AppConfig Clone() => JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(this, Json.Options), Json.Options)!;
 
@@ -106,6 +152,11 @@ public sealed class AppConfig
         foreach (var id in TabIds) if (tabs.All(t => t.Id != id)) tabs.Add(new TabEntry { Id = id, Visible = true });
         if (tabs.All(t => !t.Visible)) tabs[0].Visible = true;
         Notch.Tabs = tabs;
+        if (Media.ProgressStyle is not ("line" or "bar" or "dots")) Media.ProgressStyle = "line";
+        Widgets.Items = Widgets.Items.Where(w => WidgetKinds.Contains(w.Kind) && w.Id != "").GroupBy(w => w.Id).Select(g => g.First()).Take(24).ToList();
+        if (Widgets.TempUnit is not ("c" or "f")) Widgets.TempUnit = "c";
+        Widgets.FocusMinutes = Math.Clamp(Widgets.FocusMinutes, 1, 180);
+        Widgets.BreakMinutes = Math.Clamp(Widgets.BreakMinutes, 1, 60);
         Shelf.PhoneShareMinutes = Math.Clamp(Shelf.PhoneShareMinutes, 1, 60);
         if (Game.DefaultMode is not ("full" or "slim" or "hidden")) Game.DefaultMode = "full";
         foreach (var r in Game.Rules) if (r.Mode is not ("full" or "slim" or "hidden")) r.Mode = Game.DefaultMode;
@@ -114,7 +165,7 @@ public sealed class AppConfig
         if (string.IsNullOrWhiteSpace(Mic.Hotkey)) Mic.Hotkey = "Ctrl+Alt+M";
         if (RenderMode is not ("composition" or "windowed")) RenderMode = "composition";
         if (AppearanceMaterial is not ("glass" or "acrylic" or "solid")) AppearanceMaterial = "glass";
-        DetachedTiles = DetachedTiles.Where(t => TileModules.Contains(t.Module)).GroupBy(t => t.Module).Select(g => g.Last()).ToList();
+        DetachedTiles = DetachedTiles.Where(t => IsTileModule(t.Module)).GroupBy(t => t.Module).Select(g => g.Last()).ToList();
         Wallpaper.Path ??= "";
     }
 }

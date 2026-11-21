@@ -60,6 +60,17 @@ That's it. To change anything, run `PulseNotch.exe` again while it's already run
 </tr>
 </table>
 
+**Widgets.** The Widgets tab holds the tiles you pick in Settings › Widgets, and any of them can be pinned to the desktop:
+- **Time:** clock and world clock.
+- **Outdoors:** weather, air quality, and sun & moon.
+- **Notes and lists:** to-do list, quick note, countdown and reminders.
+- **Tools:** focus timer and calculator.
+- **Readouts:** day & year progress, PC stats, battery, ping, website check, currency rates and uptime.
+
+**Reminders.** Set a time and a repeat (once, daily, weekdays or weekly). When it's due, the island slides out with the reminder over whatever you're doing, fullscreen games included. Press **Snooze 10 min** or **Done**.
+
+**Lyrics.** Turn on Settings › Media › Lyrics and the song's lyrics follow along on the Now playing card. They come from [LRCLIB](https://lrclib.net), a free lyrics database. You can also hide media from apps you don't want on the island, and choose a line, bar or dotted progress bar.
+
 **Also included**
 
 - **Volume and brightness HUD.** It shows when you press the volume keys. Brightness works on laptop screens, with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>PgUp</kbd>/<kbd>PgDn</kbd> as shortcuts.
@@ -114,13 +125,17 @@ Glass and Acrylic show your real desktop through the island. To do that, PulseNo
 
 ## Privacy
 
-Everything stays on your PC. There's no account and no telemetry, and PulseNotch makes no internet connections of its own.
+Everything stays on your PC. There's no account and no telemetry. PulseNotch only goes online for features you turn on:
+- **Weather, air quality and sun times:** [Open-Meteo](https://open-meteo.com).
+- **Currency rates:** [Frankfurter](https://frankfurter.dev).
+- **Lyrics:** [LRCLIB](https://lrclib.net).
+- **Ping and website checks:** the hosts you choose.
 
 - Clipboard history lives in memory. Only items you pin are saved to disk.
 - Live glass pictures of your screen are used immediately and never saved or sent anywhere.
 - Send to phone and the trackpad only accept devices on your local network, with a one-time link.
 
-Your settings, pins and log are in `%AppData%\PulseNotch`.
+Your settings, pins, to-dos, notes, reminders and log are in `%AppData%\PulseNotch`.
 
 ## Good to know
 

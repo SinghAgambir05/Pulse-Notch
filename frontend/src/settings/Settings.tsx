@@ -3,11 +3,12 @@ import { ChevronDown, ChevronUp, CornerUpLeft, Film, Plus, ShieldCheck, ShieldAl
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Config, GameMode, Material, RestingFace, ScreenInfo, TabId, TileModule } from "../bridge/types";
 import { THEMES, themeInfo } from "../lib/island";
+import { WidgetSettings } from "./WidgetSettings";
 import { motionTokens } from "../lib/motion";
 import { useStore } from "../state/store";
 
 /* ---------- primitives ---------- */
-function Switch({ checked, onChange, label, testId }: { checked: boolean; onChange: (v: boolean) => void; label: string; testId?: string }) {
+export function Switch({ checked, onChange, label, testId }: { checked: boolean; onChange: (v: boolean) => void; label: string; testId?: string }) {
   return (
     <button
       role="switch"
@@ -24,7 +25,7 @@ function Switch({ checked, onChange, label, testId }: { checked: boolean; onChan
   );
 }
 
-function Row({ title, hint, children, htmlFor }: { title: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
+export function Row({ title, hint, children, htmlFor }: { title: string; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
   return (
     <div className="flex items-center justify-between gap-6 py-3">
       <div className="min-w-0">
@@ -45,7 +46,7 @@ function Group({ id, title, children }: { id: string; title: string; children: R
   );
 }
 
-function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex rounded-control bg-surface-2 p-0.5">
       {options.map((o) => (
@@ -107,6 +108,7 @@ const NAV = [
   ["general", "General"],
   ["island", "Island"],
   ["appearance", "Appearance"],
+  ["widgets", "Widgets"],
   ["media", "Media & mic"],
   ["clipboard", "Clipboard"],
   ["shelf", "Shelf"],
@@ -118,7 +120,7 @@ const NAV = [
   ["tiles", "Pop-out tiles"],
 ] as const;
 
-const TAB_NAMES: Record<TabId, string> = { media: "Now playing", clipboard: "Clipboard", shelf: "Shelf", alerts: "Alerts", levels: "Levels" };
+const TAB_NAMES: Record<TabId, string> = { media: "Now playing", widgets: "Widgets", clipboard: "Clipboard", shelf: "Shelf", alerts: "Alerts", levels: "Levels" };
 const THEME_HINT: Record<Material, string> = {
   glass: "Clear glass that bends what's behind it. The richest look; uses the GPU.",
   acrylic: "Your desktop, softly blurred behind the island. Lighter on the GPU.",
@@ -448,10 +450,54 @@ export function Settings() {
             </Row>
           </Group>
 
+          <Group id="widgets" title="Widgets">
+            <WidgetSettings draft={draft} state={state} bridge={bridge} patch={patch} />
+          </Group>
+
           <Group id="media" title="Media & mic">
             <Row title="Now playing" hint="Any app that reports to Windows' media controls, browser tabs included.">
               <Switch label="Now playing" checked={draft.media.enabled} onChange={(v) => patch("media", { enabled: v })} />
             </Row>
+            <Row title="Lyrics" hint="Synced lyrics from LRCLIB, a free lyrics database. Songs are only looked up while this is on.">
+              <Switch label="Lyrics" checked={draft.media.lyrics} onChange={(v) => patch("media", { lyrics: v })} testId="lyrics-switch" />
+            </Row>
+            <Row title="Progress bar">
+              <Segmented
+                label="Progress bar"
+                value={draft.media.progressStyle}
+                options={[
+                  { value: "line", label: "Line" },
+                  { value: "bar", label: "Bar" },
+                  { value: "dots", label: "Dots" },
+                ]}
+                onChange={(v) => patch("media", { progressStyle: v })}
+              />
+            </Row>
+            <Row title="Album colour glow" hint="The artwork's colours glow behind the open card.">
+              <Switch label="Album colour glow" checked={draft.media.artGlow} onChange={(v) => patch("media", { artGlow: v })} />
+            </Row>
+            <div className="py-3">
+              <p className="text-sm text-ink-0" id="media-apps-label">Show media from</p>
+              <p className="mt-0.5 text-xs text-ink-2">Untick an app to keep its media off the island. Apps appear here once they've played something.</p>
+              <ul className="mt-2 flex flex-wrap gap-2" aria-labelledby="media-apps-label" data-testid="media-apps">
+                {[...new Set([...state.mediaApps, ...draft.media.hiddenApps])].sort().map((app) => {
+                  const shown = !draft.media.hiddenApps.includes(app);
+                  return (
+                    <li key={app}>
+                      <button
+                        role="checkbox"
+                        aria-checked={shown}
+                        onClick={() => patch("media", { hiddenApps: shown ? [...draft.media.hiddenApps, app] : draft.media.hiddenApps.filter((x) => x !== app) })}
+                        className={`pressable h-7 rounded-control border-0 px-3 text-xs ${shown ? "bg-accent-soft text-ink-0" : "bg-surface-2 text-ink-3 line-through"}`}
+                      >
+                        {app}
+                      </button>
+                    </li>
+                  );
+                })}
+                {state.mediaApps.length === 0 && draft.media.hiddenApps.length === 0 && <li className="text-xs text-ink-2">None yet.</li>}
+              </ul>
+            </div>
             <Row title="Mic mute" hint={`Mutes ${state.mic.deviceName || "the default microphone"} for every app at once.`}>
               <Switch label="Mic mute" checked={draft.mic.enabled} onChange={(v) => patch("mic", { enabled: v })} />
             </Row>

@@ -14,7 +14,7 @@ const view = ((): View => {
   const v = params.get("view");
   return v === "settings" || v === "taskbar" || v === "wallpaper" || v === "clock" || v === "tile" ? v : "notch";
 })();
-const tileModule = (["media", "mic", "clipboard", "levels"].includes(params.get("module") ?? "") ? params.get("module") : "media") as TileModule;
+const tileModule = ((m) => (["media", "mic", "clipboard", "levels"].includes(m) || m.startsWith("widget:") ? m : "media"))(params.get("module") ?? "") as TileModule;
 
 // Outside the host (dev/tests) there's no before-first-paint script; take ?material= so the first
 // frame still uses the right material.

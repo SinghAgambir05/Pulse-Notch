@@ -26,11 +26,11 @@ public sealed class SystemStatsService : IDisposable
     }
 
     /// <summary>face = the resting face in use; anything that needs no live reading stops the timer.</summary>
-    public void Configure(string face)
+    public void Configure(string face, bool widgetsNeedStats = false)
     {
-        _want = face is "battery" or "cpu" or "temperature" ? face : "";
+        _want = face is "battery" or "cpu" or "temperature" ? face : widgetsNeedStats ? "widgets" : "";
         if (_want == "") { _timer.Stop(); CloseLhm(); return; }
-        if (_want != "temperature") CloseLhm();
+        if (_want is not ("temperature" or "widgets")) CloseLhm();
         Sample();
         _timer.Start();
     }
@@ -48,7 +48,10 @@ public sealed class SystemStatsService : IDisposable
         int? battery = ps.BatteryChargeStatus.HasFlag(System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) || ps.BatteryLifePercent > 1.0f
             ? null : (int)Math.Round(ps.BatteryLifePercent * 100);
         var charging = ps.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-        _publish(new SystemStats(cpu, battery, charging, _want == "temperature" ? CpuTemp() : null));
+        double? ram = null;
+        var mem = new Win32.MEMORYSTATUSEX();
+        if (Win32.GlobalMemoryStatusEx(mem)) ram = mem.dwMemoryLoad;
+        _publish(new SystemStats(cpu, battery, charging, _want is "temperature" or "widgets" ? CpuTemp() : null, ram, Environment.TickCount64 / 60_000));
     }
 
     private double? CpuTemp()

@@ -6,33 +6,41 @@ import { MediaPanel } from "../notch/panels/MediaPanel";
 import { ClipboardPanel } from "../notch/panels/ClipboardPanel";
 import { LevelsPanel } from "../notch/panels/LevelsPanel";
 import { MicTile } from "../notch/panels/MicTile";
+import { WIDGETS, Widget } from "../notch/widgets/Widgets";
 
-const TITLES: Record<TileModule, string> = { media: "Now playing", mic: "Microphone", clipboard: "Clipboard", levels: "Levels" };
+const TITLES: Record<string, string> = { media: "Now playing", mic: "Microphone", clipboard: "Clipboard", levels: "Levels" };
 
 /* ---------------- Pop-out tile ---------------- */
 export function TileView({ module }: { module: TileModule }) {
   const { state, bridge } = useStore();
   if (!state || !bridge) return null;
   const n = bridge.native;
+  const widget = module.startsWith("widget:") ? state.config.widgets.items.find((w) => `widget:${w.id}` === module) : undefined;
+  const title = widget ? WIDGETS[widget.kind].label : TITLES[module];
   return (
     <div className="flex h-full flex-col bg-surface-1 text-ink-0" data-testid="tile" data-module={module}>
       <header className="flex h-8 shrink-0 items-center gap-1 pl-1 pr-1">
         <button
           className="icon-btn size-7 cursor-grab touch-none text-ink-3 hover:text-ink-0"
-          aria-label={`Move ${TITLES[module]}. Drop it on the island to put it back`}
+          aria-label={`Move ${title}. Drop it on the island to put it back`}
           title="Drag to move. Drop on the island to put it back"
           onPointerDown={() => void n.BeginTileMove(module)}
           data-testid="tile-move"
         >
           <GripVertical size={14} aria-hidden />
         </button>
-        <span className="flex-1 truncate text-xs text-ink-2">{TITLES[module]}</span>
+        <span className="flex-1 truncate text-xs text-ink-2">{title}</span>
         <button className="icon-btn pressable size-7" aria-label="Return to island" title="Return to island" onClick={() => n.AttachTile(module)} data-testid="tile-return">
           <CornerUpLeft size={14} aria-hidden />
         </button>
       </header>
       <div className="min-h-0 flex-1 px-4 pb-3" style={{ ["--media-art" as string]: "120px" }}>
-        {module === "media" && <MediaPanel media={state.media} native={n} />}
+        {module === "media" && <MediaPanel media={state.media} native={n} config={state.config.media} />}
+        {widget && (
+          <div className="grid h-full grid-cols-1 [&>section]:col-span-1" data-testid="tile-widget">
+            <Widget state={state} bridge={bridge} w={widget} />
+          </div>
+        )}
         {module === "mic" && <MicTile state={state} native={n} />}
         {module === "clipboard" && <ClipboardPanel items={state.clipboard} native={n} max={state.config.clipboard.maxItems} />}
         {module === "levels" && <LevelsPanel levels={state.levels} native={n} compact />}

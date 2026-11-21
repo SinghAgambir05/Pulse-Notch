@@ -56,10 +56,13 @@ public sealed class AppState
     /// <summary>Windows' own time format uses a 24-hour clock.</summary>
     public bool Clock24 { get; set; } = global::System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H');
     public SystemStats System { get; set; } = SystemStats.Unknown;
+    public List<PulseNotch.Services.ReminderService.Reminder> Reminders { get; set; } = new();
+    /// <summary>Apps seen reporting media this session (for the "hide these apps" picker).</summary>
+    public List<string> MediaApps { get; set; } = new();
 }
 
 /// <summary>Live readings for the pill's resting face. Null = not available on this PC.</summary>
-public sealed record SystemStats(double? Cpu, int? Battery, bool Charging, double? TempC)
+public sealed record SystemStats(double? Cpu, int? Battery, bool Charging, double? TempC, double? Ram = null, long UptimeMinutes = 0)
 {
     public static readonly SystemStats Unknown = new(null, null, false, null);
 }

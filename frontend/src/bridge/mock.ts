@@ -43,12 +43,26 @@ const defaultConfig = (): Config => ({
     shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", theme: "glass",
     restingFace: "auto", musicOnPill: true, clockFormat: "system", rememberTab: true, lastTab: "media",
     tabs: [
-      { id: "media", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
+      { id: "media", visible: true }, { id: "widgets", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
       { id: "alerts", visible: true }, { id: "levels", visible: true },
     ],
     hideFromCapture: false, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
   },
-  media: { enabled: true },
+  media: { enabled: true, lyrics: false, hiddenApps: [], progressStyle: "line", artGlow: true },
+  widgets: {
+    items: [
+      { id: "w-clock", kind: "clock", options: {} },
+      { id: "w-weather", kind: "weather", options: {} },
+      { id: "w-focus", kind: "focus", options: {} },
+      { id: "w-todo", kind: "todo", options: {} },
+    ],
+    locationName: "",
+    latitude: 0,
+    longitude: 0,
+    tempUnit: "c",
+    focusMinutes: 25,
+    breakMinutes: 5,
+  },
   mic: { enabled: true, hotkey: "Ctrl+Alt+M", showCallTimer: true },
   clipboard: { enabled: true, maxItems: 50, excludedProcesses: ["KeePassXC.exe"] },
   shelf: { enabled: true, phoneShareMinutes: 10 },
@@ -101,7 +115,9 @@ export function createMockBridge(): Bridge {
     isAdmin: false,
     startupRegistered: false,
     clock24: true,
-    system: { cpu: 14, battery: 82, charging: false, tempC: 52 },
+    system: { cpu: 14, battery: 82, charging: false, tempC: 52, ram: 61, uptimeMinutes: 312 },
+    reminders: [],
+    mediaApps: ["Spotify", "Google Chrome"],
   };
   const material = params.get("material");
   if (material === "acrylic" || material === "solid" || material === "glass") state.config.appearanceMaterial = material;
@@ -116,6 +132,12 @@ export function createMockBridge(): Bridge {
     const t = params.get("notch.theme")!;
     state.config.appearanceMaterial = t === "glass" || t === "candy" ? "glass" : t === "acrylic" ? "acrylic" : "solid";
   }
+  // ?widgets=clock,weather,… and ?place=Chennai: preview the Widgets tab.
+  const w = params.get("widgets");
+  if (w) state.config.widgets.items = w.split(",").map((kind, i) => ({ id: `w${i}`, kind: kind as "clock", options: {} }));
+  if (params.get("place")) Object.assign(state.config.widgets, { locationName: params.get("place"), latitude: 13.08, longitude: 80.27 });
+  if (params.get("lyrics") === "on") state.config.media.lyrics = true;
+  if (params.get("progress")) state.config.media.progressStyle = params.get("progress") as "dots";
   const tiles = params.get("tiles");
   if (tiles) state.config.detachedTiles = tiles.split(",").map((m) => ({ module: m as "media", x: 100, y: 100 }));
   if (state.notifications.access === "ok") {
@@ -136,9 +158,51 @@ export function createMockBridge(): Bridge {
   };
 
   let phoneTimer: ReturnType<typeof setTimeout> | undefined;
+  const data = new Map<string, string>();
+  const reminderEmit = () => {
+    state.reminders.sort((a, b) => a.due - b.due);
+    emit({ type: "reminders", payload: clone(state.reminders) });
+  };
+  const ringDue = () => {
+    let rang = false;
+    for (const r of state.reminders) if (!r.ringing && r.due <= now()) { r.ringing = true; rang = true; }
+    if (rang) reminderEmit();
+  };
+  setInterval(ringDue, 500);
 
   const native: NativeApi = {
     async GetState() { sync(); return JSON.stringify(state); },
+    async RequestLyrics(title: string, artist: string) {
+      if (!state.config.media.lyrics) return;
+      const key = `${artist}\u0001${title}`.toLowerCase();
+      // Preview: a short synced sample so the panel can be seen and tested without the network.
+      const synced = [0, 6, 12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78, 84, 90].map((t, i) => ({ t, text: i % 4 === 3 ? "" : `Line ${i + 1} of ${title}` }));
+      setTimeout(() => emit({ type: "lyrics", payload: { key, synced, plain: null, instrumental: false, notFound: false } }), 60);
+    },
+    async AddReminder(text: string, dueMs: number, repeat: string) {
+      state.reminders.push({ id: `r${Math.random().toString(36).slice(2, 8)}`, text, due: dueMs, repeat: repeat as "none", ringing: false });
+      reminderEmit();
+      ringDue();
+    },
+    async SnoozeReminder(id: string, minutes: number) {
+      const r = state.reminders.find((x) => x.id === id);
+      if (r) Object.assign(r, { due: now() + minutes * 60_000, ringing: false });
+      reminderEmit();
+    },
+    async DoneReminder(id: string) {
+      state.reminders = state.reminders.filter((x) => x.id !== id);
+      reminderEmit();
+    },
+    async DeleteReminder(id: string) {
+      state.reminders = state.reminders.filter((x) => x.id !== id);
+      reminderEmit();
+    },
+    async GetData(key: string) { return data.get(key) ?? "null"; },
+    async SetData(key: string, json: string) { data.set(key, json); },
+    async RunProbe(id: string, kind: string, target: string) {
+      const ok = !target.includes("down");
+      setTimeout(() => emit({ type: "probe", payload: { id, ok, ms: ok ? (kind === "ping" ? 18 : 142) : null, status: kind === "website" ? (ok ? 200 : 503) : null } }), 80);
+    },
     async GetNowPlaying() { sync(); return JSON.stringify(state.media); },
     async MediaPlayPause() {
       if (!state.media) return;
@@ -344,6 +408,9 @@ export function createMockBridge(): Bridge {
     system(stats: Partial<AppState["system"]>) {
       state.system = { ...state.system, ...stats };
       emit({ type: "system", payload: state.system });
+    },
+    remind(text: string, inMs = 0) {
+      void native.AddReminder(text, Date.now() + inMs, "none");
     },
     config() {
       return JSON.parse(JSON.stringify(state.config));

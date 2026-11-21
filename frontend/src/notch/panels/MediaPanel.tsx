@@ -1,7 +1,7 @@
 import { Pause, Play, SkipBack, SkipForward, Music2 } from "lucide-react";
-import { useRef, useState } from "react";
-import type { NativeApi, NowPlaying } from "../../bridge/types";
-import { useTicker } from "../../state/store";
+import { useEffect, useRef, useState } from "react";
+import type { Config, Lyrics, NativeApi, NowPlaying } from "../../bridge/types";
+import { useStore, useTicker } from "../../state/store";
 import { mmss } from "../../lib/format";
 
 export function livePosition(m: NowPlaying, now = Date.now()) {
@@ -9,7 +9,59 @@ export function livePosition(m: NowPlaying, now = Date.now()) {
   return m.duration > 0 ? Math.min(m.duration, Math.max(0, p)) : Math.max(0, p);
 }
 
-export function MediaPanel({ media, native }: { media: NowPlaying | null; native: NativeApi }) {
+/** The lyric line at `pos` and the one after it. */
+export function lyricAt(l: Lyrics | null, pos: number) {
+  if (!l?.synced) return null;
+  let i = -1;
+  for (let k = 0; k < l.synced.length; k++) if (l.synced[k].t <= pos + 0.15) i = k; else break;
+  return { index: i, now: i >= 0 ? l.synced[i].text : "", next: l.synced[i + 1]?.text ?? "" };
+}
+
+function LyricsLine({ media, config, native }: { media: NowPlaying; config: Config["media"]; native: NativeApi }) {
+  const { lyrics } = useStore();
+  const key = `${media.artist}\u0001${media.title}`.toLowerCase();
+  useEffect(() => {
+    if (config.lyrics) void native.RequestLyrics(media.title, media.artist, media.album, media.duration);
+  }, [config.lyrics, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useTicker(config.lyrics && media.isPlaying, 250);
+  const mine = lyrics?.key === key ? lyrics : null;
+  const at = lyricAt(mine, livePosition(media));
+  let main: string, sub = "";
+  if (!mine) main = "Finding lyrics…";
+  else if (mine.instrumental) main = "Instrumental";
+  else if (at) {
+    main = at.now || "♪";
+    sub = at.next;
+  } else if (mine.plain) main = "These lyrics aren't synced to the song.";
+  else main = "No lyrics for this song.";
+  return (
+    <div className="mt-1 min-w-0" aria-live="polite" data-testid="lyrics" data-line={at?.index ?? -1}>
+      <p key={main} className="lyric-in truncate text-sm font-[var(--weight-medium)] text-ink-0">{main}</p>
+      {sub && <p className="truncate text-xs text-ink-3">{sub}</p>}
+    </div>
+  );
+}
+
+function Progress({ pct, style }: { pct: number; style: Config["media"]["progressStyle"] }) {
+  if (style === "dots") {
+    const n = 28;
+    const on = Math.round((pct / 100) * n);
+    return (
+      <div className="flex w-full justify-between" data-progress="dots">
+        {Array.from({ length: n }, (_, i) => (
+          <span key={i} className={`size-1 rounded-control ${i < on ? "bg-ink-0" : "bg-[var(--fill-track)]"}`} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className={`${style === "bar" ? "h-2" : "h-1"} w-full overflow-hidden rounded-control bg-hairline-strong`} data-progress={style}>
+      <div className="h-full rounded-control bg-ink-0" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+export function MediaPanel({ media, native, config }: { media: NowPlaying | null; native: NativeApi; config: Config["media"] }) {
   // Re-render 2×/s only while this panel is visible and playing.
   useTicker(!!media?.isPlaying, 500);
   const [scrub, setScrub] = useState<number | null>(null);
@@ -50,7 +102,7 @@ export function MediaPanel({ media, native }: { media: NowPlaying | null; native
           {media.title}
         </h2>
         <p className="truncate text-sm text-ink-1" title={media.artist}>{media.artist}</p>
-        {media.album && <p className="truncate text-xs text-ink-2">{media.album}</p>}
+        {config.lyrics ? <LyricsLine media={media} config={config} native={native} /> : media.album && <p className="truncate text-xs text-ink-2">{media.album}</p>}
 
         <div className="mt-auto">
           <div
@@ -82,9 +134,7 @@ export function MediaPanel({ media, native }: { media: NowPlaying | null; native
               if (e.key === "ArrowLeft") void native.MediaSeek(pos - 5);
             }}
           >
-            <div className="h-1 w-full overflow-hidden rounded-control bg-hairline-strong">
-              <div className="h-full rounded-control bg-ink-0" style={{ width: `${pct}%` }} />
-            </div>
+            <Progress pct={pct} style={config.progressStyle} />
             <div
               className="pointer-events-none absolute size-3 -translate-x-1/2 rounded-control bg-ink-0 opacity-0 transition-opacity duration-[var(--dur-hover)] group-hover:opacity-100"
               style={{ left: `${pct}%` }}

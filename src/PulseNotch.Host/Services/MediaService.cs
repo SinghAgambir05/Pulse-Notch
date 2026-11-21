@@ -31,7 +31,8 @@ public sealed class MediaService : IDisposable
         {
             _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
             _manager.CurrentSessionChanged += OnSessionChanged;
-            Attach(_manager.GetCurrentSession());
+            _manager.SessionsChanged += OnSessionsChanged;
+            Attach(Pick());
             await RefreshAsync();
         }
         catch (Exception ex)
@@ -43,7 +44,11 @@ public sealed class MediaService : IDisposable
     public void Stop()
     {
         Enabled = false;
-        if (_manager is not null) _manager.CurrentSessionChanged -= OnSessionChanged;
+        if (_manager is not null)
+        {
+            _manager.CurrentSessionChanged -= OnSessionChanged;
+            _manager.SessionsChanged -= OnSessionsChanged;
+        }
         Attach(null);
         _manager = null;
         Ui.Post(() => { _hub.State.Media = null; _hub.Publish("media", null); });
@@ -51,8 +56,50 @@ public sealed class MediaService : IDisposable
 
     private void OnSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
-        Attach(sender.GetCurrentSession());
+        Attach(Pick());
         QueueRefresh();
+    }
+
+    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
+    {
+        Attach(Pick());
+        QueueRefresh();
+    }
+
+    // ---- which app's media to show ----
+    private HashSet<string> _hidden = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SortedSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Apps the user chose not to show. The island falls back to another app that's playing.</summary>
+    public void SetHiddenApps(IEnumerable<string> names)
+    {
+        _hidden = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        if (_manager is null) return;
+        Attach(Pick());
+        QueueRefresh();
+    }
+
+    /// <summary>Windows' current session unless its app is hidden; otherwise a playing session from an allowed app.</summary>
+    private GlobalSystemMediaTransportControlsSession? Pick()
+    {
+        if (_manager is null) return null;
+        IReadOnlyList<GlobalSystemMediaTransportControlsSession> all;
+        try { all = _manager.GetSessions(); } catch { all = Array.Empty<GlobalSystemMediaTransportControlsSession>(); }
+        var before = _seen.Count;
+        foreach (var s in all) _seen.Add(AppName(s.SourceAppUserModelId));
+        if (_seen.Count != before)
+        {
+            var apps = _seen.ToList();
+            Ui.Post(() => { _hub.State.MediaApps = apps; _hub.Publish("mediaApps", apps); });
+        }
+        var cur = _manager.GetCurrentSession();
+        if (cur is not null && !_hidden.Contains(AppName(cur.SourceAppUserModelId))) return cur;
+        var allowed = all.Where(s => !_hidden.Contains(AppName(s.SourceAppUserModelId))).ToList();
+        return allowed.FirstOrDefault(s =>
+        {
+            try { return s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; }
+            catch { return false; }
+        }) ?? allowed.FirstOrDefault();
     }
 
     private void Attach(GlobalSystemMediaTransportControlsSession? s)

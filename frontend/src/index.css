@@ -427,3 +427,28 @@
   --surface-1: oklch(0.985 0.008 350);
   --surface-2: oklch(0.93 0.025 350);
 }
+
+/* A new lyric line rises in. */
+@keyframes lyric-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.lyric-in {
+  animation: lyric-in 220ms var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lyric-in { animation: none; }
+}
+
+/* Widget tiles: a darker well so small text holds up over bright desktops; light themes use a soft tint. */
+.widget-tile {
+  background: oklch(0.12 0.01 255 / 0.32);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.05);
+}
+[data-material="solid"] .widget-tile {
+  background: var(--fill-hover);
+  box-shadow: none;
+}
+[data-tone="light"] .widget-tile {
+  background: oklch(0.2 0.02 var(--tone-hue, 255) / 0.06);
+}

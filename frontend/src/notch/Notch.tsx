@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Battery, BatteryCharging, Bell, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Thermometer, Volume2, Zap } from "lucide-react";
+import { Battery, BatteryCharging, Bell, BellRing, LayoutGrid, Timer, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Thermometer, Volume2, Zap } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AppState, GameState, Material, MicState, TabId, TileModule } from "../bridge/types";
 import { formatDate, formatTime, use24h } from "../lib/island";
@@ -14,13 +14,16 @@ import { ShelfPanel } from "./panels/ShelfPanel";
 import { AlertsPanel } from "./panels/AlertsPanel";
 import { LevelsPanel } from "./panels/LevelsPanel";
 import { HudIndicator } from "./Hud";
+import { WidgetsPanel } from "./widgets/Widgets";
+import { focusLeft, useFocus } from "./widgets/data";
 import { useDetachDrag } from "./useDetachDrag";
 
 type Tab = TabId;
-type Mode = "collapsed" | "expanded" | "game" | "hidden";
+type Mode = "collapsed" | "expanded" | "game" | "hidden" | "alert";
 
 const TABS: { id: Tab; label: string; Icon: typeof Music2 }[] = [
   { id: "media", label: "Now playing", Icon: Music2 },
+  { id: "widgets", label: "Widgets", Icon: LayoutGrid },
   { id: "clipboard", label: "Clipboard", Icon: ClipboardList },
   { id: "shelf", label: "Shelf", Icon: Layers },
   { id: "alerts", label: "Alerts", Icon: Bell },
@@ -47,6 +50,8 @@ function useCallSeconds(mic: MicState) {
 function PillStatus({ state }: { state: AppState }) {
   const { mic, media, shelf } = state;
   const secs = useCallSeconds(mic);
+  const focus = useFocus();
+  useTicker(focus.running, 1000);
   const showTimer = mic.inUse && state.config.mic.showCallTimer;
 
   if (mic.available && mic.muted) {
@@ -68,6 +73,17 @@ function PillStatus({ state }: { state: AppState }) {
           <Mic size={15} aria-hidden />
         </span>
         <span className="num text-xs text-ink-0" aria-label={`Mic live for ${mmss(secs)}`}>{mmss(secs)}</span>
+      </div>
+    );
+  }
+  if (focus.running) {
+    return (
+      <div className="flex w-full items-center justify-between px-3" data-testid="pill-focus">
+        <span className="flex items-center gap-2 text-accent">
+          <Timer size={14} aria-hidden />
+          <span className="text-xs">{focus.phase === "focus" ? "Focus" : "Break"}</span>
+        </span>
+        <span className="num text-xs text-ink-0">{mmss(Math.ceil(focusLeft(focus) / 1000))}</span>
       </div>
     );
   }
@@ -244,7 +260,9 @@ export function Notch() {
 
   const game = state?.game;
   const gameOn = !!(game?.active && state?.config.game.enabled);
-  const mode: Mode = gameOn ? (game!.mode === "hidden" ? "hidden" : "game") : expanded ? "expanded" : "collapsed";
+  // A ringing reminder slides in over everything, fullscreen games included, until it's handled.
+  const ringing = state?.reminders.find((r) => r.ringing) ?? null;
+  const mode: Mode = expanded ? "expanded" : ringing ? "alert" : gameOn ? (game!.mode === "hidden" ? "hidden" : "game") : "collapsed";
 
   // Appearance: the host sets <html data-material> before first paint; config changes switch live.
   // LiquidGL (WebGL/WebGPU) only exists while Glass is selected.
@@ -293,7 +311,7 @@ export function Notch() {
 
   // Tell the host when we expand/collapse (it lowers WebView2 memory use while collapsed).
   useEffect(() => {
-    void bridge?.native.SetExpanded(mode === "expanded");
+    void bridge?.native.SetExpanded(mode === "expanded" || mode === "alert"); // alert buttons need clicks right away
   }, [bridge, mode]);
 
   const open = useCallback((next?: Tab) => {
@@ -310,10 +328,10 @@ export function Notch() {
   const scheduleOpen = useCallback(() => {
     clearTimeout(timers.current.leave);
     const trigger = state?.config.notch.openTrigger ?? "smart";
-    if (!state?.config.notch.expandOnHover || trigger === "click" || expanded) return;
+    if (!state?.config.notch.expandOnHover || trigger === "click" || expanded || mode === "alert") return;
     clearTimeout(timers.current.enter);
     timers.current.enter = window.setTimeout(() => open(), mt.hoverIntentMs);
-  }, [state?.config.notch.expandOnHover, state?.config.notch.openTrigger, expanded, open, mt.hoverIntentMs]);
+  }, [state?.config.notch.expandOnHover, state?.config.notch.openTrigger, expanded, mode, open, mt.hoverIntentMs]);
   const scheduleClose = useCallback(() => {
     clearTimeout(timers.current.enter);
     clearTimeout(timers.current.leave);
@@ -323,7 +341,7 @@ export function Notch() {
   // Host-side hover (cursor polling against our reported bounds) backs up DOM pointer events,
   // which can be missed when the window flips between click-through and interactive.
   useEffect(() => {
-    if (hoverInside === null || mode === "game" || mode === "hidden") return;
+    if (hoverInside === null || mode === "game" || mode === "hidden" || mode === "alert") return;
     if (hoverInside) {
       if (state?.config.notch.expandOnHover && state.config.notch.openTrigger !== "click") open();
     }
@@ -466,13 +484,14 @@ export function Notch() {
     expanded: { width: px("--notch-w-expanded"), height: px("--notch-h-expanded") + lift, borderRadius: px("--radius-card") },
     game: { width: px(game?.mode === "slim" ? "--notch-w-game-slim" : "--notch-w-game"), height: px("--notch-h-game") + lift, borderRadius: px("--radius-pill-collapsed") },
     hidden: { width: 0, height: 0, borderRadius: 0 },
+    alert: { width: px("--notch-w-alert") || 380, height: (px("--notch-h-alert") || 52) + lift, borderRadius: px("--radius-pill-collapsed") + 6 },
   }[mode];
   // Expand springs open; collapse is shorter with no bounce (always snappier than expand).
   // A mute flip comes from the hotkey (keyboard-initiated, frequent): it changes width instantly.
   const muteFlipped = prev.current.muted !== state.mic.muted && prev.current.mode === mode;
   const transition =
     mode === "expanded" ? mt.expand : prev.current.mode === "expanded" ? mt.collapse : muteFlipped ? { duration: 0 } : mt.status;
-  const ambient = mode === "expanded" && tab === "media" && state.media?.artwork;
+  const ambient = mode === "expanded" && tab === "media" && state.config.media.artGlow && state.media?.artwork;
 
   const shellAnim = {
     initial: false as const,
@@ -541,6 +560,27 @@ export function Notch() {
             >
               {showHud ? <HudIndicator hud={hud!} levels={state.levels} variant="pill" /> : <PillStatus state={state} />}
             </motion.button>
+          )}
+
+          {mode === "alert" && ringing && (
+            <motion.div
+              key="alert"
+              role="alert"
+              className="flex size-full items-center gap-3 pl-4 pr-2"
+              data-testid="reminder-alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0, transition: mt.content }}
+              exit={{ opacity: 0, transition: mt.contentExit }}
+            >
+              <BellRing size={16} className="shrink-0 text-warn" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-sm text-ink-0">{ringing.text}</span>
+              <button className="pressable h-8 shrink-0 rounded-control border-0 bg-raised px-3 text-xs text-ink-0 hover:bg-hover" onClick={() => void bridge?.native.SnoozeReminder(ringing.id, 10)} data-testid="reminder-snooze">
+                Snooze 10 min
+              </button>
+              <button className="pressable h-8 shrink-0 rounded-control border-0 bg-accent px-3 text-xs text-accent-ink" onClick={() => void bridge?.native.DoneReminder(ringing.id)} data-testid="reminder-done">
+                Done
+              </button>
+            </motion.div>
           )}
 
           {mode === "game" && game && (
@@ -625,7 +665,8 @@ export function Notch() {
                     animate={{ opacity: 1, y: 0, transition: mt.content }}
                     exit={{ opacity: 0, transition: mt.contentExit }}
                   >
-                    {tab === "media" && <MediaPanel media={state.media} native={bridge.native} />}
+                    {tab === "media" && <MediaPanel media={state.media} native={bridge.native} config={state.config.media} />}
+                    {tab === "widgets" && <WidgetsPanel state={state} bridge={bridge} exclude={detached as Set<string>} />}
                     {tab === "clipboard" && <ClipboardPanel items={state.clipboard} native={bridge.native} max={state.config.clipboard.maxItems} />}
                     {tab === "shelf" && <ShelfPanel items={state.shelf} phone={state.phone} native={bridge.native} dragActive={dragActive} />}
                     {tab === "alerts" && <AlertsPanel state={state.notifications} native={bridge.native} />}

@@ -188,11 +188,11 @@ public sealed class TileWindow : WebPaneForm
 
     public string Module { get; }
 
-    public TileWindow(AppHost app, string module, Point screenPos) : base(app, "tile", $"&module={module}")
+    public TileWindow(AppHost app, string module, Point screenPos) : base(app, "tile", $"&module={Uri.EscapeDataString(module)}")
     {
         Module = module;
         TopMost = true;
-        var dip = Sizes.TryGetValue(module, out var s) ? s : new Size(320, 200);
+        var dip = Sizes.TryGetValue(module, out var s) ? s : module.StartsWith("widget:") ? new Size(240, 160) : new Size(320, 200);
         var scale = DesktopLayer.Primary().scale;
         Bounds = new Rectangle(screenPos, new Size((int)(dip.Width * scale), (int)(dip.Height * scale)));
     }

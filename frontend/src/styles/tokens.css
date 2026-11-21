@@ -89,7 +89,9 @@
   --notch-w-game: 420px;
   --notch-h-game: 30px;
   --notch-w-game-slim: 220px;
-  --notch-w-hud: 260px;        /* collapsed, showing the volume/brightness HUD (same as status) */
+  --notch-w-hud: 260px;
+  --notch-w-alert: 400px;     /* a ringing reminder */
+  --notch-h-alert: 52px;        /* collapsed, showing the volume/brightness HUD (same as status) */
   --notch-top: 6px;
 
   /* ---------- Elevation (one system: shadow, offset + blur) ---------- */

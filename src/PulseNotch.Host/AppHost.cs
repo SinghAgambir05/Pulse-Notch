@@ -28,6 +28,10 @@ public sealed class AppHost : ApplicationContext
     public LevelsService Levels { get; }
     public FullscreenDetector Fullscreen { get; }
     public SystemStatsService Stats { get; }
+    public LyricsService Lyrics { get; }
+    public ReminderService Reminders { get; }
+    public ProbeService Probes { get; }
+    public DataStore Data { get; } = new();
 
     private readonly LanServer _lan = new();
     private WallpaperWindow? _wallpaper;
@@ -62,6 +66,9 @@ public sealed class AppHost : ApplicationContext
         Fullscreen = new FullscreenDetector(OwnWindows);
         Game = new GameService(Hub, Fullscreen, _isAdmin);
         Stats = new SystemStatsService(s => { Hub.State.System = s; Hub.Publish("system", s); });
+        Lyrics = new LyricsService(Hub);
+        Reminders = new ReminderService(Hub);
+        Probes = new ProbeService(Hub);
         Levels = new LevelsService(Hub);
         TaskbarApps = new TaskbarAppsService(Hub, OwnWindows);
 
@@ -280,7 +287,8 @@ public sealed class AppHost : ApplicationContext
         }
 
         // Live readings for the pill's resting face
-        Stats.Configure(n.RestingFace);
+        Stats.Configure(n.RestingFace, Config.Widgets.Items.Any(w => w.Kind is "pcstats" or "battery" or "uptime"));
+        Media.SetHiddenApps(Config.Media.HiddenApps);
 
         // Placement and capture
         if (previous is not null && (previous.Notch.Position != n.Position || previous.Notch.Monitor != n.Monitor))
@@ -422,7 +430,7 @@ public sealed class AppHost : ApplicationContext
 
     public void DetachTile(string module)
     {
-        if (!AppConfig.TileModules.Contains(module) || _tiles.ContainsKey(module)) return;
+        if (!Config.IsTileModule(module) || _tiles.ContainsKey(module)) return;
         Win32.GetCursorPos(out var c);
         var scale = DesktopLayer.Primary().scale;
         var size = TileWindow.Sizes[module];
@@ -491,6 +499,9 @@ public sealed class AppHost : ApplicationContext
             _settings?.Close();
             Phone.Dispose();
             _lan.Dispose();
+            Data.Flush();
+            Reminders.Dispose();
+            Stats.Dispose();
             foreach (var t in _tiles.Values.ToList()) t.Close();
             _wallpaper?.Close();
             _clock?.Close();

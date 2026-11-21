@@ -660,10 +660,8 @@ test.describe("island customization", () => {
     await expect.poll(async () => ((await cfg(page)).notch as { lastTab: string }).lastTab).toBe("levels");
     // Settings: move Levels to the top and hide Clipboard.
     await page.goto("/?view=settings");
-    await page.getByRole("button", { name: "Move Levels up" }).click();
-    await page.getByRole("button", { name: "Move Levels up" }).click();
-    await page.getByRole("button", { name: "Move Levels up" }).click();
-    await page.getByRole("button", { name: "Move Levels up" }).click();
+    const up = page.getByRole("button", { name: "Move Levels up" });
+    while (await up.isEnabled()) await up.click();
     await page.getByRole("switch", { name: "Show Clipboard" }).click();
     const tabs = ((await cfg(page)).notch as { tabs: { id: string; visible: boolean }[] }).tabs;
     expect(tabs[0].id).toBe("levels");
@@ -687,6 +685,126 @@ test.describe("island customization", () => {
     expect(((await cfg(page)).notch as { restingFace: string; openTrigger: string }).openTrigger).toBe("edge");
     expect(((await cfg(page)).notch as { restingFace: string }).restingFace).toBe("cpu");
     await expect(page.getByTestId("screen-select")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+/* ---------------- Widgets, reminders, lyrics (Phase 2) ---------------- */
+test.describe("phase 2", () => {
+  const cfg = (page: Page) => page.evaluate(() => (window as unknown as { __pulseMock: { config(): Record<string, unknown> } }).__pulseMock.config());
+  const stubWeb = async (page: Page) => {
+    await page.route(/open-meteo\.com\/v1\/forecast/, (r) => r.fulfill({ json: { current: { temperature_2m: 29.4, weather_code: 2, is_day: 1 }, daily: { temperature_2m_max: [32.1], temperature_2m_min: [24.8], sunrise: ["2026-11-21T06:02"], sunset: ["2026-11-21T17:41"] } } }));
+    await page.route(/air-quality-api/, (r) => r.fulfill({ json: { current: { us_aqi: 72, pm2_5: 21.6 } } }));
+    await page.route(/frankfurter/, (r) => r.fulfill({ json: { rates: { INR: 84.12, EUR: 0.921 } } }));
+    await page.route(/geocoding-api/, (r) => r.fulfill({ json: { results: [{ name: "Chennai", admin1: "Tamil Nadu", country: "India", latitude: 13.08, longitude: 80.27 }] } }));
+  };
+  const openOn = async (page: Page, query: string) => {
+    await page.goto(`/?notch.lastTab=widgets&${query}`);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("widgets-panel")).toBeVisible();
+  };
+
+  test("widgets render, calculate, and keep their to-dos", async ({ page }) => {
+    const errors = trackErrors(page);
+    await stubWeb(page);
+    await openOn(page, "widgets=clock,weather,calculator,todo,progress,pcstats,currency,air,sun&place=Chennai");
+    await expect(page.getByTestId("widget-weather")).toContainText("29°");
+    await expect(page.getByTestId("widget-currency")).toContainText("84.12");
+    await expect(page.getByTestId("widget-air")).toContainText("72");
+    await page.getByTestId("calc-input").fill("12*4+50%");
+    await expect(page.getByTestId("calc-result")).toHaveText("= 48.5");
+    await page.getByTestId("calc-input").fill("2*(3+");
+    await expect(page.getByTestId("calc-result")).toHaveText("…");
+    await page.getByTestId("todo-input").fill("Submit lab report");
+    await page.getByTestId("todo-input").press("Enter");
+    await page.getByRole("checkbox", { name: "Submit lab report" }).click();
+    await expect(page.getByRole("checkbox", { name: "Submit lab report" })).toHaveAttribute("aria-checked", "true");
+    // Saved to the host's data store: a fresh widget reads it back.
+    await page.getByTestId("tab-media").click();
+    await page.getByTestId("tab-widgets").click();
+    await expect(page.getByRole("checkbox", { name: "Submit lab report" })).toHaveAttribute("aria-checked", "true");
+    expect(errors).toEqual([]);
+  });
+
+  test("weather without a place asks for one", async ({ page }) => {
+    await openOn(page, "widgets=weather,sun");
+    await expect(page.getByTestId("widget-weather")).toContainText("Set your place");
+  });
+
+  test("focus timer runs and shows on the closed pill", async ({ page }) => {
+    await openOn(page, "widgets=focus");
+    await page.getByTestId("focus-toggle").click();
+    await page.mouse.move(5, 300);
+    await expect(page.getByTestId("pill-focus")).toBeVisible();
+    await expect(page.getByTestId("pill-focus")).toContainText(/2[45]:\d\d/);
+  });
+
+  test("a due reminder slides in over everything; snooze and done", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await waitSettled(page);
+    await mock(page, "remind", "Stand up and stretch");
+    const alert = page.getByTestId("reminder-alert");
+    await expect(alert).toContainText("Stand up and stretch");
+    await waitSettled(page);
+    expect((await page.getByTestId("notch").boundingBox())!.width).toBeGreaterThan(380);
+    await page.getByTestId("reminder-snooze").click();
+    await expect(alert).toHaveCount(0);
+    // Over a fullscreen game too.
+    await mock(page, "setGame", true, "full");
+    await mock(page, "remind", "Drink water");
+    await expect(alert).toContainText("Drink water");
+    await page.getByTestId("reminder-done").click();
+    await expect(alert).toHaveCount(0);
+    await expect(page.getByTestId("game-strip")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("reminders widget adds a reminder", async ({ page }) => {
+    await openOn(page, "widgets=reminders");
+    await page.getByTestId("reminder-input").fill("Call home");
+    await page.getByTestId("reminder-add").click();
+    await expect(page.getByTestId("reminder-list")).toContainText("Call home");
+    await expect(page.getByTestId("reminder-alert")).toHaveCount(0); // set for later, not ringing
+  });
+
+  test("synced lyrics follow the song; progress style", async ({ page }) => {
+    await page.goto("/?lyrics=on&progress=dots");
+    await page.getByTestId("notch").hover();
+    const lyrics = page.getByTestId("lyrics");
+    await expect(lyrics).toContainText(/Line \d+ of Night Ferry/);
+    const first = Number(await lyrics.getAttribute("data-line"));
+    expect(first).toBeGreaterThanOrEqual(9); // playback starts at 1:01 → line 11 (60 s)
+    await expect(page.locator('[data-progress="dots"]')).toBeVisible();
+  });
+
+  test("settings: add widgets, options, place search, media apps, lyrics", async ({ page }) => {
+    const errors = trackErrors(page);
+    await stubWeb(page);
+    await page.goto("/?view=settings");
+    await page.getByTestId("widget-kind").selectOption("worldclock");
+    await page.getByTestId("widget-add").click();
+    await page.getByTestId("widget-opt-worldclock-zones").fill("Asia/Kolkata, Europe/Berlin");
+    await expect.poll(async () => ((await cfg(page)).widgets as { items: { kind: string; options: Record<string, string> }[] }).items.find((w) => w.kind === "worldclock")?.options.zones).toBe("Asia/Kolkata, Europe/Berlin");
+    await page.getByTestId("place-search").fill("Chennai");
+    await page.getByTestId("place-search").press("Enter");
+    await page.getByTestId("place-results").getByRole("button").first().click();
+    expect(((await cfg(page)).widgets as { locationName: string }).locationName).toBe("Chennai, Tamil Nadu, India");
+    await page.getByRole("button", { name: "Remove Clock" }).click();
+    expect(((await cfg(page)).widgets as { items: { kind: string }[] }).items.some((w) => w.kind === "clock")).toBe(false);
+    await page.getByTestId("lyrics-switch").click();
+    await page.getByTestId("media-apps").getByRole("checkbox", { name: "Google Chrome" }).click();
+    const media = (await cfg(page)).media as { lyrics: boolean; hiddenApps: string[] };
+    expect(media.lyrics).toBe(true);
+    expect(media.hiddenApps).toEqual(["Google Chrome"]);
+    expect(errors).toEqual([]);
+  });
+
+  test("a widget pops out into its own desktop tile", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=tile&module=widget:w-clock");
+    await expect(page.getByTestId("tile-widget")).toBeVisible();
+    await expect(page.getByTestId("widget-clock")).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

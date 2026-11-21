@@ -4,9 +4,17 @@
 export type OpenTrigger = "smart" | "hover" | "edge" | "click";
 export type Theme = "glass" | "candy" | "acrylic" | "black" | "graphite" | "white" | "rose" | "lavender" | "peach" | "sakura";
 export type RestingFace = "auto" | "time" | "date" | "battery" | "cpu" | "temperature" | "none";
-export type TabId = "media" | "clipboard" | "shelf" | "alerts" | "levels";
+export type TabId = "media" | "widgets" | "clipboard" | "shelf" | "alerts" | "levels";
+export type WidgetKind =
+  | "clock" | "worldclock" | "weather" | "air" | "sun" | "todo" | "note" | "countdown" | "focus"
+  | "calculator" | "progress" | "pcstats" | "battery" | "ping" | "website" | "currency" | "uptime" | "reminders";
+export interface WidgetInstance { id: string; kind: WidgetKind; options: Record<string, string> }
+export interface Reminder { id: string; text: string; due: number; repeat: "none" | "daily" | "weekdays" | "weekly"; ringing: boolean }
+export interface LyricLine { t: number; text: string }
+export interface Lyrics { key: string; synced: LyricLine[] | null; plain: string | null; instrumental: boolean; notFound: boolean }
+export interface ProbeResult { id: string; ok: boolean; ms: number | null; status: number | null }
 export interface TabEntry { id: TabId; visible: boolean }
-export interface SystemStats { cpu: number | null; battery: number | null; charging: boolean; tempC: number | null }
+export interface SystemStats { cpu: number | null; battery: number | null; charging: boolean; tempC: number | null; ram?: number | null; uptimeMinutes?: number }
 export interface ScreenInfo { id: string; label: string; primary: boolean }
 export interface NowPlaying {
   title: string;
@@ -103,7 +111,7 @@ export interface LevelsState {
   brightnessSupported: boolean;
 }
 
-export type TileModule = "media" | "mic" | "clipboard" | "levels";
+export type TileModule = "media" | "mic" | "clipboard" | "levels" | `widget:${string}`;
 export interface DetachedTile {
   module: TileModule;
   x: number; // physical screen px
@@ -141,7 +149,16 @@ export interface Config {
     hideHotkey: string;
     playPauseHotkey: string;
   };
-  media: { enabled: boolean };
+  media: { enabled: boolean; lyrics: boolean; hiddenApps: string[]; progressStyle: "line" | "bar" | "dots"; artGlow: boolean };
+  widgets: {
+    items: WidgetInstance[];
+    locationName: string;
+    latitude: number;
+    longitude: number;
+    tempUnit: "c" | "f";
+    focusMinutes: number;
+    breakMinutes: number;
+  };
   mic: { enabled: boolean; hotkey: string; showCallTimer: boolean };
   clipboard: { enabled: boolean; maxItems: number; excludedProcesses: string[] };
   shelf: { enabled: boolean; phoneShareMinutes: number };
@@ -171,6 +188,8 @@ export interface AppState {
   isAdmin: boolean;
   startupRegistered: boolean;
   clock24: boolean;
+  reminders: Reminder[];
+  mediaApps: string[];
   system: SystemStats;
 }
 
@@ -190,6 +209,10 @@ export type HostEvent =
   | { type: "hover"; payload: { inside: boolean } }
   | { type: "peek"; payload: { on: boolean } }
   | { type: "system"; payload: SystemStats }
+  | { type: "reminders"; payload: Reminder[] }
+  | { type: "mediaApps"; payload: string[] }
+  | { type: "lyrics"; payload: Lyrics }
+  | { type: "probe"; payload: ProbeResult }
   | { type: "command"; payload: { cmd: "toggle" } }
   | { type: "drag"; payload: { state: "enter" | "leave" | "drop" } }
   | { type: "volume-changed"; payload: { level: number; muted: boolean } }
@@ -226,6 +249,14 @@ export interface NativeApi {
   SetStartWithWindows(enabled: boolean): Promise<boolean>;
   SetExpanded(expanded: boolean): Promise<void>;
   SetLastTab(id: string): Promise<void>;
+  RequestLyrics(title: string, artist: string, album: string, duration: number): Promise<void>;
+  AddReminder(text: string, dueMs: number, repeat: string): Promise<void>;
+  SnoozeReminder(id: string, minutes: number): Promise<void>;
+  DoneReminder(id: string): Promise<void>;
+  DeleteReminder(id: string): Promise<void>;
+  GetData(key: string): Promise<string>;
+  SetData(key: string, json: string): Promise<void>;
+  RunProbe(requestId: string, kind: string, target: string): Promise<void>;
   ListScreens(): Promise<string>;
   OpenSettings(): Promise<void>;
   Quit(): Promise<void>;
