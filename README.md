@@ -67,11 +67,31 @@ That's it. To change anything, run `PulseNotch.exe` again while it's already run
 - **Video wallpaper and desktop clock.** A looping video behind your desktop icons. It pauses when you lock the PC or play something fullscreen.
 - **Optional taskbar.** A matching replacement taskbar. Turn it off and your normal taskbar comes back exactly as it was.
 
-## Three looks
+## Make it yours
+
+Everything below is in **Settings › Island**:
+
+- **Shape:** a floating island, or a notch that hangs from the top edge.
+- **Position:** left, centre or right, on any screen, with an adjustable distance from the top.
+- **Corners:** round, soft or square.
+- **Open with:**
+  - **Smart** (default): hover the pill. When a maximized app is under it, push the cursor to the top edge instead, so that app's tabs stay clickable.
+  - **Hover:** rest on the pill. Clicks still pass through until it opens.
+  - **Top edge:** push the cursor against the top of the screen.
+  - **Click:** click the pill.
+- **Hover delay:** 0 to 1000 ms.
+- **When closed, show:** the song, time, date, battery, CPU use, CPU temperature or nothing.
+- **Clock:** like Windows, 12-hour or 24-hour.
+- **Tabs:** reorder or hide them. The card reopens on the last tab you used.
+- **Shortcuts:** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> opens or closes the card, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>H</kbd> hides the island, and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> plays or pauses. All three can be changed.
+
+**Themes** (Settings › Appearance): Liquid glass, Candy glass, Acrylic, Black, Graphite, Pure white, Rosé, Lavender, Peach and Sakura.
+
+## Three materials
 
 <img src="docs/images/materials.png" alt="The same card in Glass, Acrylic and Solid">
 
-Choose in Settings › Appearance:
+Every theme uses one of three materials:
 
 | | What you get | Cost |
 |---|---|---|

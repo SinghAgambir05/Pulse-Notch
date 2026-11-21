@@ -528,7 +528,7 @@ test.describe("v2: appearance material", () => {
     await page.goto("/?view=settings");
     await page.getByRole("radio", { name: "Acrylic" }).click();
     await expect(page.getByRole("radio", { name: "Acrylic" })).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByText("a CSS blur only, no WebGL")).toBeVisible();
+    await expect(page.getByText("Your desktop, softly blurred behind the island")).toBeVisible();
   });
 });
 
@@ -572,5 +572,121 @@ test.describe("live glass", () => {
     await page.goto("/?view=settings");
     await page.getByTestId("live-glass-switch").click();
     await expect(page.getByTestId("live-glass-switch")).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+/* ---------------- Island customization (Phase 1) ---------------- */
+test.describe("island customization", () => {
+  const cfg = (page: Page) => page.evaluate(() => (window as unknown as { __pulseMock: { config(): Record<string, unknown> } }).__pulseMock.config());
+
+  test("a click going through fades the pill; click mode doesn't open on hover", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?notch.openTrigger=click");
+    const notch = page.getByTestId("notch");
+    await waitSettled(page);
+    await mock(page, "peek", true);
+    await expect(notch).toHaveAttribute("data-peek", "");
+    await expect.poll(() => notch.evaluate((el) => Number(getComputedStyle(el).opacity))).toBeLessThan(0.3);
+    await mock(page, "peek", false);
+    await expect(notch).not.toHaveAttribute("data-peek", "");
+    // Click mode: resting on the pill does nothing, a click opens it.
+    await notch.hover();
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId("card")).toHaveCount(0);
+    await page.getByTestId("pill").click();
+    await expect(page.getByTestId("card")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("open/close shortcut toggles the card", async ({ page }) => {
+    await page.goto("/");
+    await waitSettled(page);
+    await mock(page, "command");
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    await mock(page, "command");
+    await expect(page.getByTestId("card")).toHaveCount(0);
+  });
+
+  test("themes set palette and material", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?notch.theme=white");
+    await waitSettled(page);
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "white");
+    await expect(html).toHaveAttribute("data-material", "solid");
+    await expect(html).toHaveAttribute("data-tone", "light");
+    const bg = await page.getByTestId("notch").evaluate((el) => getComputedStyle(el).backgroundColor);
+    // Pure white island: a light background, dark ink.
+    const nums = bg.match(/[\d.]+/g)!.map(Number);
+    expect(bg.startsWith("oklch") ? nums[0] > 0.9 : nums[0] > 230).toBe(true);
+    const ink = await page.getByTestId("notch").evaluate((el) => getComputedStyle(el).color);
+    expect(ink).not.toBe(bg);
+    expect(errors).toEqual([]);
+  });
+
+  test("notch shape hangs from the top edge; left position hugs the left", async ({ page }) => {
+    await page.goto("/?notch.shape=notch&notch.position=left");
+    await waitSettled(page);
+    const box = (await page.getByTestId("notch").boundingBox())!;
+    expect(box.y).toBeLessThan(0); // top corners are lifted off-screen
+    expect(box.y + box.height).toBeGreaterThan(30); // the visible part is still the pill's height
+    expect(box.x).toBeLessThan(1);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    const card = (await page.getByTestId("card").boundingBox())!;
+    expect(card.y).toBeGreaterThanOrEqual(-0.5); // card content starts at the screen edge, not above it
+  });
+
+  test("resting face shows time, battery and CPU", async ({ page }) => {
+    await page.goto("/?notch.restingFace=time&notch.musicOnPill=false&notch.clockFormat=24");
+    const face = page.getByTestId("pill-face");
+    await expect(face).toHaveAttribute("data-face", "time");
+    await expect(face).toHaveText(/^\d{2}:\d{2}/);
+    await page.goto("/?notch.restingFace=battery&notch.musicOnPill=false");
+    await expect(page.getByTestId("pill-face")).toContainText("82%");
+    await mock(page, "system", { battery: 9, charging: false });
+    await expect(page.getByTestId("pill-face")).toContainText("9%");
+    await page.goto("/?notch.restingFace=battery");
+    await expect(page.getByTestId("pill-media")).toBeVisible(); // music still wins while it plays
+  });
+
+  test("tabs follow the saved order, hide, and reopen on the last one", async ({ page }) => {
+    await page.goto("/?notch.lastTab=shelf");
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("tab-shelf")).toHaveAttribute("aria-selected", "true");
+    await page.getByTestId("tab-levels").click();
+    await expect.poll(async () => ((await cfg(page)).notch as { lastTab: string }).lastTab).toBe("levels");
+    // Settings: move Levels to the top and hide Clipboard.
+    await page.goto("/?view=settings");
+    await page.getByRole("button", { name: "Move Levels up" }).click();
+    await page.getByRole("button", { name: "Move Levels up" }).click();
+    await page.getByRole("button", { name: "Move Levels up" }).click();
+    await page.getByRole("button", { name: "Move Levels up" }).click();
+    await page.getByRole("switch", { name: "Show Clipboard" }).click();
+    const tabs = ((await cfg(page)).notch as { tabs: { id: string; visible: boolean }[] }).tabs;
+    expect(tabs[0].id).toBe("levels");
+    expect(tabs.find((t) => t.id === "clipboard")!.visible).toBe(false);
+  });
+
+  test("settings: theme grid and island controls save", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    await page.getByTestId("theme-lavender").click();
+    await expect(page.getByTestId("theme-lavender")).toHaveAttribute("aria-checked", "true");
+    const c = await cfg(page);
+    expect((c.notch as { theme: string }).theme).toBe("lavender");
+    expect(c.appearanceMaterial).toBe("solid");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "lavender");
+    await page.getByRole("radio", { name: "Notch" }).click();
+    await expect(page.getByTestId("top-offset")).toHaveCount(0); // distance only applies to the floating shape
+    await page.getByRole("radio", { name: "Top edge" }).click();
+    await expect(page.getByTestId("hover-delay")).toHaveCount(0);
+    await page.getByTestId("resting-face").selectOption("cpu");
+    expect(((await cfg(page)).notch as { restingFace: string; openTrigger: string }).openTrigger).toBe("edge");
+    expect(((await cfg(page)).notch as { restingFace: string }).restingFace).toBe("cpu");
+    await expect(page.getByTestId("screen-select")).toBeVisible();
+    expect(errors).toEqual([]);
   });
 });

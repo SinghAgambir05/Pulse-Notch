@@ -1,23 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getBridge, type Bridge } from "../bridge/bridge";
 import type { AppState, HostEvent, View } from "../bridge/types";
+import { applyIslandStyle } from "../lib/island";
 
 export type Hud = { kind: "volume" | "brightness"; seq: number };
 type Snapshot = {
   state: AppState | null;
   bridge: Bridge | null;
   hoverInside: boolean | null;
+  peek: boolean;
+  command: { cmd: "toggle"; seq: number } | null;
   hostDrag: { state: "enter" | "leave" | "drop"; seq: number } | null;
   hud: Hud | null;
   wallpaper: { src: string | null; playing: boolean } | null;
   backdrop: { src: string; lum: number } | null;
 };
 
-let snapshot: Snapshot = { state: null, bridge: null, hoverInside: null, hostDrag: null, hud: null, wallpaper: null, backdrop: null };
+let snapshot: Snapshot = { state: null, bridge: null, hoverInside: null, peek: false, command: null, hostDrag: null, hud: null, wallpaper: null, backdrop: null };
 let hudSeq = 0;
 let dragSeq = 0;
 const subs = new Set<() => void>();
 const set = (next: Partial<Snapshot>) => {
+  // Island look (theme, shape, corners, alignment) lands on <html> before the render that reads it.
+  const cfg = next.state?.config;
+  if (cfg && cfg !== snapshot.state?.config) applyIslandStyle(cfg);
   snapshot = { ...snapshot, ...next };
   subs.forEach((s) => s());
 };
@@ -35,6 +41,7 @@ function apply(state: AppState, e: HostEvent): AppState {
     case "taskbar": return { ...state, taskbar: e.payload };
     case "config": return { ...state, config: e.payload };
     case "startup": return { ...state, startupRegistered: e.payload.registered };
+    case "system": return { ...state, system: e.payload };
     case "volume-changed": return { ...state, levels: { ...state.levels, volume: e.payload.level, muted: e.payload.muted } };
     case "brightness-changed": return { ...state, levels: { ...state.levels, brightness: e.payload.level, brightnessSupported: e.payload.supported } };
     default: return state;
@@ -57,6 +64,8 @@ export function startStore(view: View) {
   void getBridge().then(async (bridge) => {
     bridge.onEvent((e) => {
       if (e.type === "hover") return set({ hoverInside: e.payload.inside });
+      if (e.type === "peek") return set({ peek: e.payload.on });
+      if (e.type === "command") return set({ command: { cmd: e.payload.cmd, seq: ++dragSeq } });
       if (e.type === "drag") return set({ hostDrag: { state: e.payload.state, seq: ++dragSeq } });
       if (e.type === "wallpaper") return set({ wallpaper: e.payload });
       if (e.type === "backdrop") return set({ backdrop: e.payload });

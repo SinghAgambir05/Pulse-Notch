@@ -33,9 +33,47 @@ public sealed class AppConfig
     {
         public bool Enabled { get; set; } = true;
         public bool ExpandOnHover { get; set; } = true;
+        /// <summary>How the island opens: "smart" (hover, but push to the top edge when a maximized window
+        /// is underneath), "hover", "edge" (push the cursor to the top edge) or "click".</summary>
+        public string OpenTrigger { get; set; } = "smart";
+        /// <summary>How long the cursor rests on the pill before it opens. Clicks pass through until then.</summary>
+        public int HoverDelayMs { get; set; } = 300;
+        /// <summary>"island" floats below the top edge; "notch" hangs from it.</summary>
+        public string Shape { get; set; } = "island";
+        /// <summary>"center", "left" or "right" along the top of the chosen screen.</summary>
+        public string Position { get; set; } = "center";
+        /// <summary>Screen device name (e.g. \\.\DISPLAY2); empty = the primary screen.</summary>
+        public string Monitor { get; set; } = "";
+        /// <summary>Gap between the screen's top edge and a floating island, in DIPs.</summary>
+        public int TopOffset { get; set; } = 6;
+        /// <summary>"round", "soft" or "square" corners for the card and its tiles.</summary>
+        public string Corners { get; set; } = "round";
+        /// <summary>Theme preset; the frontend maps it to a material and palette.</summary>
+        public string Theme { get; set; } = "glass";
+        /// <summary>What the closed pill shows: "auto" (music when playing, else time), "time", "date",
+        /// "battery", "cpu", "temperature" or "none".</summary>
+        public string RestingFace { get; set; } = "auto";
+        /// <summary>Show the playing song on the pill even when another resting face is chosen.</summary>
+        public bool MusicOnPill { get; set; } = true;
+        /// <summary>"system" follows Windows' time format; "12" or "24" force it.</summary>
+        public string ClockFormat { get; set; } = "system";
+        public bool RememberTab { get; set; } = true;
+        public string LastTab { get; set; } = "media";
+        /// <summary>Card tabs in display order; Visible = false hides a tab.</summary>
+        public List<TabEntry> Tabs { get; set; } = DefaultTabs();
+        /// <summary>Keep PulseNotch out of screenshots and recordings even when live glass is off.</summary>
+        public bool HideFromCapture { get; set; }
+        public string ToggleHotkey { get; set; } = "Ctrl+Alt+N";
+        public string HideHotkey { get; set; } = "Ctrl+Alt+H";
+        public string PlayPauseHotkey { get; set; } = "Ctrl+Alt+P";
+
+        public static List<TabEntry> DefaultTabs() => TabIds.Select(id => new TabEntry { Id = id, Visible = true }).ToList();
         /// <summary>Capture the desktop behind the island so Glass/Acrylic show it. Hides PulseNotch from screen capture.</summary>
         public bool LiveGlass { get; set; } = true;
     }
+    public sealed class TabEntry { public string Id { get; set; } = ""; public bool Visible { get; set; } = true; }
+    public static readonly string[] TabIds = { "media", "clipboard", "shelf", "alerts", "levels" };
+    public static readonly string[] Themes = { "glass", "candy", "acrylic", "black", "graphite", "white", "rose", "lavender", "peach", "sakura" };
     public sealed class ToggleSection { public bool Enabled { get; set; } = true; }
     public sealed class MicSection { public bool Enabled { get; set; } = true; public string Hotkey { get; set; } = "Ctrl+Alt+M"; public bool ShowCallTimer { get; set; } = true; }
     public sealed class ClipboardSection { public bool Enabled { get; set; } = true; public int MaxItems { get; set; } = 50; public List<string> ExcludedProcesses { get; set; } = new(); }
@@ -53,6 +91,21 @@ public sealed class AppConfig
     public void Normalize()
     {
         Clipboard.MaxItems = Math.Clamp(Clipboard.MaxItems, 5, 500);
+        if (Notch.OpenTrigger is not ("smart" or "hover" or "edge" or "click")) Notch.OpenTrigger = "smart";
+        Notch.HoverDelayMs = Math.Clamp(Notch.HoverDelayMs, 0, 1500);
+        if (Notch.Shape is not ("island" or "notch")) Notch.Shape = "island";
+        if (Notch.Position is not ("center" or "left" or "right")) Notch.Position = "center";
+        Notch.TopOffset = Math.Clamp(Notch.TopOffset, 0, 48);
+        if (Notch.Corners is not ("round" or "soft" or "square")) Notch.Corners = "round";
+        if (!Themes.Contains(Notch.Theme)) Notch.Theme = "glass";
+        if (Notch.RestingFace is not ("auto" or "time" or "date" or "battery" or "cpu" or "temperature" or "none")) Notch.RestingFace = "auto";
+        if (Notch.ClockFormat is not ("system" or "12" or "24")) Notch.ClockFormat = "system";
+        if (!TabIds.Contains(Notch.LastTab)) Notch.LastTab = "media";
+        // Keep every known tab exactly once, in the saved order, appending any new ones.
+        var tabs = Notch.Tabs.Where(t => TabIds.Contains(t.Id)).GroupBy(t => t.Id).Select(g => g.First()).ToList();
+        foreach (var id in TabIds) if (tabs.All(t => t.Id != id)) tabs.Add(new TabEntry { Id = id, Visible = true });
+        if (tabs.All(t => !t.Visible)) tabs[0].Visible = true;
+        Notch.Tabs = tabs;
         Shelf.PhoneShareMinutes = Math.Clamp(Shelf.PhoneShareMinutes, 1, 60);
         if (Game.DefaultMode is not ("full" or "slim" or "hidden")) Game.DefaultMode = "full";
         foreach (var r in Game.Rules) if (r.Mode is not ("full" or "slim" or "hidden")) r.Mode = Game.DefaultMode;

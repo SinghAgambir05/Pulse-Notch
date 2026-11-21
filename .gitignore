@@ -16,3 +16,5 @@ runner-desktop.png
 push-to-github.cmd
 commit-msg.txt
 push-log.txt
+tag-release.cmd
+push-update.cmd

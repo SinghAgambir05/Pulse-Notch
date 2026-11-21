@@ -43,6 +43,15 @@ public sealed class BackdropCapture : IDisposable
         _timer.Tick += (_, _) => Tick(force: false);
     }
 
+    private bool _hideAlways;
+
+    /// <summary>Keep the window out of screenshots and recordings even while live glass is off.</summary>
+    public void SetHideAlways(bool hide)
+    {
+        _hideAlways = hide;
+        if (_owner.IsHandleCreated) SetWindowDisplayAffinity(_owner.Handle, _on || hide ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+    }
+
     public void SetEnabled(bool on)
     {
         if (on == _on) return;
@@ -51,7 +60,7 @@ public sealed class BackdropCapture : IDisposable
             Log.Warn($"Live glass unavailable (SetWindowDisplayAffinity error {Marshal.GetLastWin32Error()}); needs Windows 10 2004 or later.");
             return;
         }
-        if (!on) SetWindowDisplayAffinity(_owner.Handle, WDA_NONE);
+        if (!on && !_hideAlways) SetWindowDisplayAffinity(_owner.Handle, WDA_NONE);
         _on = on;
         if (on) { _timer.Start(); Now(); } else _timer.Stop();
     }

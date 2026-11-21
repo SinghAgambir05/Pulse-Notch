@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Volume2, Zap } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { AppState, GameState, Material, MicState, TileModule } from "../bridge/types";
+import { Battery, BatteryCharging, Bell, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Thermometer, Volume2, Zap } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { AppState, GameState, Material, MicState, TabId, TileModule } from "../bridge/types";
+import { formatDate, formatTime, use24h } from "../lib/island";
 import type { Bridge } from "../bridge/bridge";
 import { destroyGlass, initGlass, holdGlass, refreshGlass, wakeGlass } from "../lib/glass";
 import { motionTokens, px } from "../lib/motion";
@@ -15,7 +16,7 @@ import { LevelsPanel } from "./panels/LevelsPanel";
 import { HudIndicator } from "./Hud";
 import { useDetachDrag } from "./useDetachDrag";
 
-type Tab = "media" | "clipboard" | "shelf" | "alerts" | "levels";
+type Tab = TabId;
 type Mode = "collapsed" | "expanded" | "game" | "hidden";
 
 const TABS: { id: Tab; label: string; Icon: typeof Music2 }[] = [
@@ -70,7 +71,8 @@ function PillStatus({ state }: { state: AppState }) {
       </div>
     );
   }
-  if (media) {
+  const face = state.config.notch.restingFace;
+  if (media && (face === "auto" || state.config.notch.musicOnPill)) {
     return (
       <div className="flex w-full items-center justify-between pl-2 pr-3" data-testid="pill-media">
         {media.artwork ? (
@@ -87,6 +89,7 @@ function PillStatus({ state }: { state: AppState }) {
       </div>
     );
   }
+  if (face !== "none") return <RestingFace state={state} face={face === "auto" ? "time" : face} />;
   if (shelf.length > 0) {
     return (
       <div className="flex w-full items-center justify-end gap-1 px-3 text-ink-1" data-testid="pill-shelf">
@@ -96,6 +99,66 @@ function PillStatus({ state }: { state: AppState }) {
     );
   }
   return <span className="sr-only">PulseNotch</span>;
+}
+
+/** What the closed pill shows when nothing live (call, mute, music) needs it. */
+function RestingFace({ state, face }: { state: AppState; face: Exclude<AppState["config"]["notch"]["restingFace"], "auto" | "none"> }) {
+  const h24 = use24h(state.config, state.clock24);
+  useTicker(face === "time" || face === "date", face === "time" ? 1000 : 60_000);
+  const { system, shelf } = state;
+  const now = new Date();
+  let body: ReactNode;
+  let label: string;
+  switch (face) {
+    case "time":
+      label = formatTime(now, h24);
+      body = <span className="num text-sm font-[var(--weight-medium)] text-ink-0">{label}</span>;
+      break;
+    case "date":
+      label = formatDate(now);
+      body = <span className="text-xs font-[var(--weight-medium)] text-ink-0">{label}</span>;
+      break;
+    case "battery": {
+      const Icon = system.charging ? BatteryCharging : Battery;
+      label = system.battery === null ? "No battery" : `Battery ${system.battery}%${system.charging ? ", charging" : ""}`;
+      body = (
+        <span className={`flex items-center gap-1.5 text-xs ${system.battery !== null && system.battery <= 15 && !system.charging ? "text-danger" : "text-ink-0"}`}>
+          <Icon size={15} aria-hidden />
+          <span className="num">{system.battery === null ? "No battery" : `${system.battery}%`}</span>
+        </span>
+      );
+      break;
+    }
+    case "cpu":
+      label = system.cpu === null ? "CPU" : `CPU ${system.cpu}%`;
+      body = (
+        <span className="flex items-center gap-1.5 text-xs text-ink-0">
+          <Cpu size={14} aria-hidden />
+          <span className="num">{system.cpu === null ? "--" : `${system.cpu}%`}</span>
+        </span>
+      );
+      break;
+    case "temperature":
+      label = system.tempC === null ? "CPU temperature unavailable" : `CPU ${system.tempC}°C`;
+      body = (
+        <span className="flex items-center gap-1.5 text-xs text-ink-0">
+          <Thermometer size={14} aria-hidden />
+          <span className="num">{system.tempC === null ? "--" : `${system.tempC}°`}</span>
+        </span>
+      );
+      break;
+  }
+  return (
+    <div className="relative flex w-full items-center justify-center px-3" data-testid="pill-face" data-face={face} aria-label={label}>
+      {body}
+      {shelf.length > 0 && (
+        <span className="absolute right-3 flex items-center gap-1 text-ink-2">
+          <Layers size={12} aria-hidden />
+          <span className="num text-2xs">{shelf.length}</span>
+        </span>
+      )}
+    </div>
+  );
 }
 
 /* ---------------- Game strip ---------------- */
@@ -152,11 +215,25 @@ function MicControl({ state, bridge }: { state: AppState; bridge: Bridge }) {
 
 /* ---------------- Notch shell ---------------- */
 export function Notch() {
-  const { state, bridge, hoverInside, hostDrag, hud, backdrop } = useStore();
+  const { state, bridge, hoverInside, peek, hostDrag, hud, backdrop } = useStore();
   const backdropRef = useRef<HTMLDivElement>(null);
   const [hudVisible, setHudVisible] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [tab, setTab] = useState<Tab>("media");
+  const [tab, setTabState] = useState<Tab>(() => (state?.config.notch.rememberTab ? state.config.notch.lastTab : "media"));
+  const setTab = useCallback(
+    (next: Tab) => {
+      setTabState(next);
+      if (state?.config.notch.rememberTab) void bridge?.native.SetLastTab(next);
+    },
+    [bridge, state?.config.notch.rememberTab],
+  );
+  // The saved tab arrives with the first state: start there.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!state || restored.current) return;
+    restored.current = true;
+    if (state.config.notch.rememberTab) setTabState(state.config.notch.lastTab);
+  }, [!!state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dragActive, setDragActive] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const timers = useRef<{ enter?: number; leave?: number }>({});
@@ -198,7 +275,12 @@ export function Notch() {
 
   // Pop-out tiles: modules living in their own window leave the card.
   const detached = new Set(state?.config.detachedTiles.map((t) => t.module) ?? []);
-  const tabs = TABS.filter((t) => !(DETACHABLE[t.id] && detached.has(DETACHABLE[t.id]!)));
+  // Tabs in the user's order, minus hidden ones and modules popped out into their own window.
+  const order = state?.config.notch.tabs ?? TABS.map((t) => ({ id: t.id, visible: true }));
+  const tabs = order
+    .filter((o) => o.visible)
+    .map((o) => TABS.find((t) => t.id === o.id)!)
+    .filter((t) => t && !(DETACHABLE[t.id] && detached.has(DETACHABLE[t.id]!)));
   useEffect(() => {
     if (!tabs.some((t) => t.id === tab)) setTab(tabs[0]?.id ?? "shelf");
   }, [tabs.map((t) => t.id).join(), tab]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -216,7 +298,7 @@ export function Notch() {
 
   const open = useCallback((next?: Tab) => {
     clearTimeout(timers.current.leave);
-    if (next) setTab(next);
+    if (next) setTabState(next);
     setExpanded(true);
   }, []);
   const close = useCallback(() => {
@@ -227,10 +309,11 @@ export function Notch() {
 
   const scheduleOpen = useCallback(() => {
     clearTimeout(timers.current.leave);
-    if (!state?.config.notch.expandOnHover || expanded) return;
+    const trigger = state?.config.notch.openTrigger ?? "smart";
+    if (!state?.config.notch.expandOnHover || trigger === "click" || expanded) return;
     clearTimeout(timers.current.enter);
     timers.current.enter = window.setTimeout(() => open(), mt.hoverIntentMs);
-  }, [state?.config.notch.expandOnHover, expanded, open, mt.hoverIntentMs]);
+  }, [state?.config.notch.expandOnHover, state?.config.notch.openTrigger, expanded, open, mt.hoverIntentMs]);
   const scheduleClose = useCallback(() => {
     clearTimeout(timers.current.enter);
     clearTimeout(timers.current.leave);
@@ -241,9 +324,19 @@ export function Notch() {
   // which can be missed when the window flips between click-through and interactive.
   useEffect(() => {
     if (hoverInside === null || mode === "game" || mode === "hidden") return;
-    if (hoverInside) scheduleOpen();
+    if (hoverInside) {
+      if (state?.config.notch.expandOnHover && state.config.notch.openTrigger !== "click") open();
+    }
     else if (!pointerInside.current && !dragActive) scheduleClose();
   }, [hoverInside]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Open/close shortcut from the host.
+  const { command } = useStore();
+  useEffect(() => {
+    if (!command || mode === "game" || mode === "hidden") return;
+    if (expanded) close();
+    else open();
+  }, [command?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Native OLE drop (composition hosting): the host handles the files and tells us the drag state.
   useEffect(() => {
@@ -322,7 +415,9 @@ export function Notch() {
       el.style.clipPath = "inset(100%)";
       return;
     }
-    const left = window.innerWidth / 2 - w / 2 - box.left;
+    const align = document.documentElement.dataset.align;
+    const shellLeft = align === "left" ? 0 : align === "right" ? window.innerWidth - w : window.innerWidth / 2 - w / 2;
+    const left = shellLeft - box.left;
     const top = px("--notch-top") - box.top;
     const radius = px(w > px("--notch-w-status") ? "--radius-card" : "--radius-pill-collapsed");
     el.style.clipPath = `inset(${top}px ${box.width - left - w}px ${box.height - top - h}px ${left}px round ${radius}px)`;
@@ -364,10 +459,12 @@ export function Notch() {
 
   const showHud = hudVisible && !!hud && state.config.hud.enabled;
   const statusWide = showHud || (state.mic.available && state.mic.muted) || (state.mic.inUse && state.config.mic.showCallTimer);
+  // Notch shape: the island extends above the screen by --notch-lift so its top corners are off-screen.
+  const lift = px("--notch-lift");
   const geometry = {
-    collapsed: { width: px(statusWide ? "--notch-w-status" : "--notch-w-collapsed"), height: px("--notch-h-collapsed"), borderRadius: px("--radius-pill-collapsed") },
-    expanded: { width: px("--notch-w-expanded"), height: px("--notch-h-expanded"), borderRadius: px("--radius-card") },
-    game: { width: px(game?.mode === "slim" ? "--notch-w-game-slim" : "--notch-w-game"), height: px("--notch-h-game"), borderRadius: px("--radius-pill-collapsed") },
+    collapsed: { width: px(statusWide ? "--notch-w-status" : "--notch-w-collapsed"), height: px("--notch-h-collapsed") + lift, borderRadius: px("--radius-pill-collapsed") },
+    expanded: { width: px("--notch-w-expanded"), height: px("--notch-h-expanded") + lift, borderRadius: px("--radius-card") },
+    game: { width: px(game?.mode === "slim" ? "--notch-w-game-slim" : "--notch-w-game"), height: px("--notch-h-game") + lift, borderRadius: px("--radius-pill-collapsed") },
     hidden: { width: 0, height: 0, borderRadius: 0 },
   }[mode];
   // Expand springs open; collapse is shorter with no bounce (always snappier than expand).
@@ -379,7 +476,8 @@ export function Notch() {
 
   const shellAnim = {
     initial: false as const,
-    animate: { ...geometry, opacity: mode === "hidden" ? 0 : 1 },
+    // While a click goes through to the app underneath, the pill fades so the user sees what they're clicking.
+    animate: { ...geometry, opacity: mode === "hidden" ? 0 : peek && mode === "collapsed" ? 0.18 : 1 },
     transition,
   };
 
@@ -400,6 +498,7 @@ export function Notch() {
         className="notch-shell"
         data-liquid-ignore
         data-mode={mode}
+        data-peek={peek && mode === "collapsed" ? "" : undefined}
         data-testid="notch"
         {...shellAnim}
         onAnimationStart={() => {
@@ -461,7 +560,7 @@ export function Notch() {
               initial={{ opacity: 0, y: -6, x: "-50%" }}
               animate={{ opacity: 1, y: 0, x: "-50%", transition: { ...mt.content, delay: 0.08 } }}
               exit={{ opacity: 0, y: -4, x: "-50%", transition: mt.contentExit }}
-              style={{ width: "var(--notch-w-expanded)", height: "var(--notch-h-expanded)" }}
+              style={{ width: "var(--notch-w-expanded)", height: "var(--notch-h-expanded)", top: "var(--notch-lift)" }}
             >
               <header className="flex items-center justify-between gap-3">
                 <nav className="flex gap-0.5" role="tablist" aria-label="Sections">

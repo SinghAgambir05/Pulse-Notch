@@ -1,6 +1,13 @@
 // Shared contract between the C# host (PulseNotch.Host/Bridge) and the web layer.
 // Keep in sync with src/PulseNotch.Host/Bridge/Models.cs.
 
+export type OpenTrigger = "smart" | "hover" | "edge" | "click";
+export type Theme = "glass" | "candy" | "acrylic" | "black" | "graphite" | "white" | "rose" | "lavender" | "peach" | "sakura";
+export type RestingFace = "auto" | "time" | "date" | "battery" | "cpu" | "temperature" | "none";
+export type TabId = "media" | "clipboard" | "shelf" | "alerts" | "levels";
+export interface TabEntry { id: TabId; visible: boolean }
+export interface SystemStats { cpu: number | null; battery: number | null; charging: boolean; tempC: number | null }
+export interface ScreenInfo { id: string; label: string; primary: boolean }
 export interface NowPlaying {
   title: string;
   artist: string;
@@ -111,7 +118,29 @@ export interface GameRule {
 
 export interface Config {
   version: number;
-  notch: { enabled: boolean; expandOnHover: boolean; liveGlass: boolean };
+  notch: {
+    enabled: boolean;
+    expandOnHover: boolean;
+    liveGlass: boolean;
+    openTrigger: OpenTrigger;
+    hoverDelayMs: number;
+    shape: "island" | "notch";
+    position: "center" | "left" | "right";
+    monitor: string;
+    topOffset: number;
+    corners: "round" | "soft" | "square";
+    theme: Theme;
+    restingFace: RestingFace;
+    musicOnPill: boolean;
+    clockFormat: "system" | "12" | "24";
+    rememberTab: boolean;
+    lastTab: TabId;
+    tabs: TabEntry[];
+    hideFromCapture: boolean;
+    toggleHotkey: string;
+    hideHotkey: string;
+    playPauseHotkey: string;
+  };
   media: { enabled: boolean };
   mic: { enabled: boolean; hotkey: string; showCallTimer: boolean };
   clipboard: { enabled: boolean; maxItems: number; excludedProcesses: string[] };
@@ -141,6 +170,8 @@ export interface AppState {
   levels: LevelsState;
   isAdmin: boolean;
   startupRegistered: boolean;
+  clock24: boolean;
+  system: SystemStats;
 }
 
 // Events the host pushes with PostWebMessageAsJson: { type, payload }.
@@ -157,6 +188,9 @@ export type HostEvent =
   | { type: "config"; payload: Config }
   | { type: "startup"; payload: { registered: boolean } }
   | { type: "hover"; payload: { inside: boolean } }
+  | { type: "peek"; payload: { on: boolean } }
+  | { type: "system"; payload: SystemStats }
+  | { type: "command"; payload: { cmd: "toggle" } }
   | { type: "drag"; payload: { state: "enter" | "leave" | "drop" } }
   | { type: "volume-changed"; payload: { level: number; muted: boolean } }
   | { type: "brightness-changed"; payload: { level: number | null; supported: boolean } }
@@ -191,6 +225,8 @@ export interface NativeApi {
   SetConfig(json: string): Promise<void>;
   SetStartWithWindows(enabled: boolean): Promise<boolean>;
   SetExpanded(expanded: boolean): Promise<void>;
+  SetLastTab(id: string): Promise<void>;
+  ListScreens(): Promise<string>;
   OpenSettings(): Promise<void>;
   Quit(): Promise<void>;
   TaskbarActivate(id: string): Promise<void>;

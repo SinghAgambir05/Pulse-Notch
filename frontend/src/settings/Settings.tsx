@@ -1,7 +1,8 @@
 import { motion } from "framer-motion";
-import { CornerUpLeft, Film, Plus, ShieldCheck, ShieldAlert, X } from "lucide-react";
+import { ChevronDown, ChevronUp, CornerUpLeft, Film, Plus, ShieldCheck, ShieldAlert, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { Config, GameMode, Material, TileModule } from "../bridge/types";
+import type { Config, GameMode, Material, RestingFace, ScreenInfo, TabId, TileModule } from "../bridge/types";
+import { THEMES, themeInfo } from "../lib/island";
 import { motionTokens } from "../lib/motion";
 import { useStore } from "../state/store";
 
@@ -104,6 +105,7 @@ function HotkeyInput({ value, onChange, id, testId = "hotkey-input" }: { value: 
 /* ---------- page ---------- */
 const NAV = [
   ["general", "General"],
+  ["island", "Island"],
   ["appearance", "Appearance"],
   ["media", "Media & mic"],
   ["clipboard", "Clipboard"],
@@ -116,6 +118,39 @@ const NAV = [
   ["tiles", "Pop-out tiles"],
 ] as const;
 
+const TAB_NAMES: Record<TabId, string> = { media: "Now playing", clipboard: "Clipboard", shelf: "Shelf", alerts: "Alerts", levels: "Levels" };
+const THEME_HINT: Record<Material, string> = {
+  glass: "Clear glass that bends what's behind it. The richest look; uses the GPU.",
+  acrylic: "Your desktop, softly blurred behind the island. Lighter on the GPU.",
+  solid: "A flat colour, no blur or shader. The lightest option.",
+};
+const FACE_HINT: Record<RestingFace, string> = {
+  auto: "The playing song, otherwise the time.",
+  time: "The time.",
+  date: "Today's date.",
+  battery: "Battery level. Desktops without a battery show nothing useful here.",
+  cpu: "How busy the processor is.",
+  temperature: "Processor temperature. Some PCs only report it to administrators.",
+  none: "A clean pill. Calls, mute and music still show.",
+};
+const move = <T,>(list: T[], i: number, by: number) => {
+  const next = [...list];
+  const [x] = next.splice(i, 1);
+  next.splice(i + by, 0, x);
+  return next;
+};
+
+function Range({ id, min, max, step, value, unit, onChange, testId }: { id: string; min: number; max: number; step: number; value: number; unit: string; onChange: (v: number) => void; testId?: string }) {
+  return (
+    <span className="flex items-center gap-3">
+      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-36 accent-[var(--accent)]" data-testid={testId} />
+      <span className="num w-14 text-right text-xs text-ink-2">
+        {value} {unit}
+      </span>
+    </span>
+  );
+}
+
 const TILE_NAMES: Record<TileModule, string> = { media: "Now playing", mic: "Microphone", clipboard: "Clipboard", levels: "Levels" };
 
 export function Settings() {
@@ -124,7 +159,15 @@ export function Settings() {
   const [newRule, setNewRule] = useState("");
   const saveTimer = useRef<number>(undefined);
   const mt = motionTokens();
-  const ids = { hotkey: useId(), max: useId(), mins: useId(), bup: useId(), bdown: useId() };
+  const ids = {
+    hotkey: useId(), max: useId(), mins: useId(), bup: useId(), bdown: useId(),
+    screen: useId(), top: useId(), face: useId(), kToggle: useId(), kHide: useId(), kPlay: useId(),
+  };
+  const [screens, setScreens] = useState<ScreenInfo[]>([]);
+  useEffect(() => {
+    if (!bridge) return;
+    void bridge.native.ListScreens().then((j) => setScreens(JSON.parse(j) as ScreenInfo[])).catch(() => {});
+  }, [bridge]);
 
   useEffect(() => {
     if (state && !draft) setDraft(state.config);
@@ -208,38 +251,200 @@ export function Settings() {
             <Row title="Show the notch">
               <Switch label="Show the notch" checked={draft.notch.enabled} onChange={(v) => patch("notch", { enabled: v })} />
             </Row>
-            <Row title="Expand on hover" hint="Off: click the pill to open it.">
-              <Switch label="Expand on hover" checked={draft.notch.expandOnHover} onChange={(v) => patch("notch", { expandOnHover: v })} />
+          </Group>
+
+          <Group id="island" title="Island">
+            <Row title="Shape" hint={draft.notch.shape === "notch" ? "Hangs from the top edge, like a laptop notch." : "Floats just below the top edge."}>
+              <Segmented
+                label="Shape"
+                value={draft.notch.shape}
+                options={[
+                  { value: "island", label: "Floating" },
+                  { value: "notch", label: "Notch" },
+                ]}
+                onChange={(v) => patch("notch", { shape: v })}
+              />
+            </Row>
+            <Row title="Position">
+              <Segmented
+                label="Position"
+                value={draft.notch.position}
+                options={[
+                  { value: "left", label: "Left" },
+                  { value: "center", label: "Centre" },
+                  { value: "right", label: "Right" },
+                ]}
+                onChange={(v) => patch("notch", { position: v })}
+              />
+            </Row>
+            {screens.length > 1 && (
+              <Row title="Screen" htmlFor={ids.screen}>
+                <select
+                  id={ids.screen}
+                  value={draft.notch.monitor || screens.find((x) => x.primary)?.id || ""}
+                  onChange={(e) => patch("notch", { monitor: screens.find((x) => x.id === e.target.value)?.primary ? "" : e.target.value })}
+                  className="h-8 rounded-[var(--radius-row)] border border-hairline-strong bg-surface-2 px-2 text-xs text-ink-0"
+                  data-testid="screen-select"
+                >
+                  {screens.map((x) => (
+                    <option key={x.id} value={x.id}>{x.label}</option>
+                  ))}
+                </select>
+              </Row>
+            )}
+            {draft.notch.shape === "island" && (
+              <Row title="Distance from the top" htmlFor={ids.top}>
+                <Range id={ids.top} min={0} max={48} step={1} value={draft.notch.topOffset} unit="px" onChange={(v) => patch("notch", { topOffset: v }, true)} testId="top-offset" />
+              </Row>
+            )}
+            <Row title="Corners" hint="Rounding of the card and the tiles inside it.">
+              <Segmented
+                label="Corners"
+                value={draft.notch.corners}
+                options={[
+                  { value: "round", label: "Round" },
+                  { value: "soft", label: "Soft" },
+                  { value: "square", label: "Square" },
+                ]}
+                onChange={(v) => patch("notch", { corners: v })}
+              />
+            </Row>
+            <Row
+              title="Open with"
+              hint={
+                {
+                  smart: "Hover the pill. When a maximized app is underneath, push the cursor to the top edge instead, so its tabs stay clickable.",
+                  hover: "Rest the cursor on the pill. Clicks pass through until it opens.",
+                  edge: "Push the cursor against the top edge of the screen.",
+                  click: "Click the pill. It catches clicks, so it can cover a tab's close button.",
+                }[draft.notch.openTrigger]
+              }
+            >
+              <Segmented
+                label="Open with"
+                value={draft.notch.openTrigger}
+                options={[
+                  { value: "smart", label: "Smart" },
+                  { value: "hover", label: "Hover" },
+                  { value: "edge", label: "Top edge" },
+                  { value: "click", label: "Click" },
+                ]}
+                onChange={(v) => patch("notch", { openTrigger: v, expandOnHover: v !== "click" })}
+              />
+            </Row>
+            {(draft.notch.openTrigger === "smart" || draft.notch.openTrigger === "hover") && (
+              <Row title="Hover delay" hint="How long the cursor rests on the pill before it opens." htmlFor="hover-delay">
+                <Range id="hover-delay" min={0} max={1000} step={50} value={draft.notch.hoverDelayMs} unit="ms" onChange={(v) => patch("notch", { hoverDelayMs: v }, true)} testId="hover-delay" />
+              </Row>
+            )}
+            <Row title="When closed, show" hint={FACE_HINT[draft.notch.restingFace]} htmlFor={ids.face}>
+              <select
+                id={ids.face}
+                value={draft.notch.restingFace}
+                onChange={(e) => patch("notch", { restingFace: e.target.value as RestingFace })}
+                className="h-8 rounded-[var(--radius-row)] border border-hairline-strong bg-surface-2 px-2 text-xs text-ink-0"
+                data-testid="resting-face"
+              >
+                <option value="auto">Song, or the time</option>
+                <option value="time">Time</option>
+                <option value="date">Date</option>
+                <option value="battery">Battery</option>
+                <option value="cpu">CPU use</option>
+                <option value="temperature">CPU temperature</option>
+                <option value="none">Nothing</option>
+              </select>
+            </Row>
+            {draft.notch.restingFace !== "auto" && draft.notch.restingFace !== "none" && (
+              <Row title="Show the song while music plays">
+                <Switch label="Show the song while music plays" checked={draft.notch.musicOnPill} onChange={(v) => patch("notch", { musicOnPill: v })} />
+              </Row>
+            )}
+            <Row title="Clock">
+              <Segmented
+                label="Clock"
+                value={draft.notch.clockFormat}
+                options={[
+                  { value: "system", label: "Like Windows" },
+                  { value: "12", label: "12-hour" },
+                  { value: "24", label: "24-hour" },
+                ]}
+                onChange={(v) => patch("notch", { clockFormat: v })}
+              />
+            </Row>
+            <Row title="Reopen on the last tab" hint="Even after a restart.">
+              <Switch label="Reopen on the last tab" checked={draft.notch.rememberTab} onChange={(v) => patch("notch", { rememberTab: v })} />
+            </Row>
+            <div className="py-3">
+              <p className="text-sm text-ink-0" id="tabs-label">Tabs</p>
+              <p className="mt-0.5 text-xs text-ink-2">Order and show the card's tabs.</p>
+              <ol className="mt-2 flex flex-col gap-1" aria-labelledby="tabs-label" data-testid="tab-order">
+                {draft.notch.tabs.map((t, i) => (
+                  <li key={t.id} className="flex items-center justify-between gap-3 rounded-[var(--radius-row)] bg-surface-2 py-1 pl-3 pr-1">
+                    <span className={`text-xs ${t.visible ? "text-ink-0" : "text-ink-3"}`}>{TAB_NAMES[t.id]}</span>
+                    <span className="flex items-center gap-1">
+                      <button className="icon-btn size-7" aria-label={`Move ${TAB_NAMES[t.id]} up`} disabled={i === 0} onClick={() => patch("notch", { tabs: move(draft.notch.tabs, i, -1) })}>
+                        <ChevronUp size={14} aria-hidden />
+                      </button>
+                      <button className="icon-btn size-7" aria-label={`Move ${TAB_NAMES[t.id]} down`} disabled={i === draft.notch.tabs.length - 1} onClick={() => patch("notch", { tabs: move(draft.notch.tabs, i, 1) })}>
+                        <ChevronDown size={14} aria-hidden />
+                      </button>
+                      <Switch
+                        label={`Show ${TAB_NAMES[t.id]}`}
+                        checked={t.visible}
+                        onChange={(v) => {
+                          const tabs = draft.notch.tabs.map((x) => (x.id === t.id ? { ...x, visible: v } : x));
+                          if (tabs.some((x) => x.visible)) patch("notch", { tabs });
+                        }}
+                      />
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+            <Row title="Open or close shortcut" htmlFor={ids.kToggle}>
+              <HotkeyInput id={ids.kToggle} testId="hotkey-toggle" value={draft.notch.toggleHotkey} onChange={(v) => patch("notch", { toggleHotkey: v })} />
+            </Row>
+            <Row title="Hide shortcut" hint="Tucks the island away until you press it again." htmlFor={ids.kHide}>
+              <HotkeyInput id={ids.kHide} testId="hotkey-hide" value={draft.notch.hideHotkey} onChange={(v) => patch("notch", { hideHotkey: v })} />
+            </Row>
+            <Row title="Play or pause shortcut" htmlFor={ids.kPlay}>
+              <HotkeyInput id={ids.kPlay} testId="hotkey-play" value={draft.notch.playPauseHotkey} onChange={(v) => patch("notch", { playPauseHotkey: v })} />
             </Row>
           </Group>
 
           <Group id="appearance" title="Appearance">
-            <Row
-              title="Material"
-              hint={
-                draft.appearanceMaterial === "glass"
-                  ? "Glass: refractive WebGL glass. The richest look and the most GPU."
-                  : draft.appearanceMaterial === "acrylic"
-                    ? "Acrylic: a CSS blur only, no WebGL. Lighter on weaker GPUs."
-                    : "Solid: a flat panel with no blur or shader. The lightest option."
-              }
-            >
-              <Segmented<Material>
-                label="Material"
-                value={draft.appearanceMaterial}
-                options={[
-                  { value: "glass", label: "Glass" },
-                  { value: "acrylic", label: "Acrylic" },
-                  { value: "solid", label: "Solid" },
-                ]}
-                onChange={(v) => save({ ...draft, appearanceMaterial: v })}
-              />
-            </Row>
+            <div className="py-3">
+              <p className="text-sm text-ink-0" id="theme-label">Theme</p>
+              <p className="mt-0.5 text-xs text-ink-2">{THEME_HINT[themeInfo(draft.notch.theme).material]}</p>
+              <div role="radiogroup" aria-labelledby="theme-label" className="mt-3 grid grid-cols-5 gap-2">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    role="radio"
+                    aria-checked={draft.notch.theme === t.id}
+                    aria-label={t.label}
+                    data-testid={`theme-${t.id}`}
+                    onClick={() => save({ ...draft, appearanceMaterial: t.material, notch: { ...draft.notch, theme: t.id } })}
+                    className={`pressable flex flex-col items-center gap-1.5 rounded-[var(--radius-row)] border-0 bg-transparent p-2 text-2xs ${draft.notch.theme === t.id ? "text-ink-0" : "text-ink-2 hover:text-ink-0"}`}
+                  >
+                    <span
+                      className={`block h-7 w-full rounded-[10px] ${draft.notch.theme === t.id ? "ring-2 ring-accent ring-offset-2 ring-offset-surface-1" : "ring-1 ring-hairline-strong"}`}
+                      style={{ background: t.swatch }}
+                      aria-hidden
+                    />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <Row
               title="Live glass"
               hint="Shows the real desktop through the island (Glass refracts it, Acrylic blurs it). While on, PulseNotch is left out of screenshots and screen recordings."
             >
               <Switch label="Live glass" checked={draft.notch.liveGlass} onChange={(v) => patch("notch", { liveGlass: v })} testId="live-glass-switch" />
+            </Row>
+            <Row title="Hide from screenshots and recordings" hint="Keeps PulseNotch out of captures. Always on while live glass is showing the desktop.">
+              <Switch label="Hide from screenshots and recordings" checked={draft.notch.hideFromCapture} onChange={(v) => patch("notch", { hideFromCapture: v })} testId="hide-capture-switch" />
             </Row>
           </Group>
 

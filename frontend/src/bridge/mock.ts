@@ -38,7 +38,16 @@ const tracks: Omit<NowPlaying, "updatedAt" | "position" | "isPlaying">[] = [
 
 const defaultConfig = (): Config => ({
   version: 1,
-  notch: { enabled: true, expandOnHover: true, liveGlass: true },
+  notch: {
+    enabled: true, expandOnHover: true, liveGlass: true, openTrigger: "smart", hoverDelayMs: 300,
+    shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", theme: "glass",
+    restingFace: "auto", musicOnPill: true, clockFormat: "system", rememberTab: true, lastTab: "media",
+    tabs: [
+      { id: "media", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
+      { id: "alerts", visible: true }, { id: "levels", visible: true },
+    ],
+    hideFromCapture: false, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
+  },
   media: { enabled: true },
   mic: { enabled: true, hotkey: "Ctrl+Alt+M", showCallTimer: true },
   clipboard: { enabled: true, maxItems: 50, excludedProcesses: ["KeePassXC.exe"] },
@@ -91,9 +100,22 @@ export function createMockBridge(): Bridge {
     levels: { volume: 0.5, muted: false, brightness: params.get("brightness") === "unsupported" ? null : 70, brightnessSupported: params.get("brightness") !== "unsupported" },
     isAdmin: false,
     startupRegistered: false,
+    clock24: true,
+    system: { cpu: 14, battery: 82, charging: false, tempC: 52 },
   };
   const material = params.get("material");
   if (material === "acrylic" || material === "solid" || material === "glass") state.config.appearanceMaterial = material;
+  // ?notch.theme=white&notch.shape=notch … : preview any island setting (dev and tests).
+  for (const [k, v] of params) {
+    if (!k.startsWith("notch.")) continue;
+    const key = k.slice(6) as keyof Config["notch"];
+    const cur = state.config.notch[key];
+    (state.config.notch as Record<string, unknown>)[key] = typeof cur === "number" ? Number(v) : typeof cur === "boolean" ? v === "true" : v;
+  }
+  if (params.get("notch.theme") && !material) {
+    const t = params.get("notch.theme")!;
+    state.config.appearanceMaterial = t === "glass" || t === "candy" ? "glass" : t === "acrylic" ? "acrylic" : "solid";
+  }
   const tiles = params.get("tiles");
   if (tiles) state.config.detachedTiles = tiles.split(",").map((m) => ({ module: m as "media", x: 100, y: 100 }));
   if (state.notifications.access === "ok") {
@@ -231,6 +253,13 @@ export function createMockBridge(): Bridge {
       return enabled;
     },
     async SetExpanded() {},
+    async SetLastTab(id: string) { state.config.notch.lastTab = id as typeof state.config.notch.lastTab; },
+    async ListScreens() {
+      return JSON.stringify([
+        { id: "\\\\.\\DISPLAY1", label: "Screen 1 (main) · 2560×1440", primary: true },
+        { id: "\\\\.\\DISPLAY2", label: "Screen 2 · 1920×1080", primary: false },
+      ]);
+    },
     async OpenSettings() { window.open("?view=settings", "_blank"); },
     async Quit() {},
     async TaskbarActivate(id) {
@@ -308,6 +337,19 @@ export function createMockBridge(): Bridge {
     clearMedia() {
       state.media = null;
       emit({ type: "media", payload: null });
+    },
+    command() {
+      emit({ type: "command", payload: { cmd: "toggle" } });
+    },
+    system(stats: Partial<AppState["system"]>) {
+      state.system = { ...state.system, ...stats };
+      emit({ type: "system", payload: state.system });
+    },
+    config() {
+      return JSON.parse(JSON.stringify(state.config));
+    },
+    peek(on: boolean) {
+      emit({ type: "peek", payload: { on } });
     },
     hover(inside: boolean) {
       emit({ type: "hover", payload: { inside } });

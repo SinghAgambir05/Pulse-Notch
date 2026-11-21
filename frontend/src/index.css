@@ -216,7 +216,7 @@
     top: 0;
     left: calc(50% - var(--bd-w) / 2);
     width: var(--bd-w);
-    height: calc(var(--notch-h-expanded) + var(--notch-top) + 16px);
+    height: calc(var(--notch-h-expanded) + max(var(--notch-top), 0px) + 16px);
     overflow: hidden;
     z-index: 2;
     pointer-events: none;
@@ -293,4 +293,137 @@
     z-index: 0;
     background-size: 100% 100%;
   }
+}
+
+
+/* ---------------- Island placement & shape ---------------- */
+[data-align="left"] .notch-pill,
+[data-align="left"] .notch-shell {
+  margin-left: 0;
+  margin-right: auto;
+}
+[data-align="right"] .notch-pill,
+[data-align="right"] .notch-shell {
+  margin-left: auto;
+  margin-right: 0;
+}
+[data-align="left"] .notch-backdrop {
+  left: 0;
+}
+[data-align="right"] .notch-backdrop {
+  left: calc(100% - var(--bd-w));
+}
+[data-align="left"] .notch-backdrop > img {
+  left: 0;
+}
+[data-align="right"] .notch-backdrop > img {
+  left: calc(var(--bd-w) - 100vw);
+}
+[data-align="left"] .notch-ambient {
+  margin-left: 60px;
+}
+[data-align="right"] .notch-ambient {
+  margin-right: 60px;
+}
+/* Notch shape: lifted above the screen edge by --notch-lift, so it hangs flush from the top. */
+[data-shape="notch"] .notch-shell {
+  padding-top: var(--notch-lift);
+}
+[data-shape="notch"] .notch-shell {
+  box-shadow: var(--shadow-pill);
+}
+
+/* ---------------- Themes ---------------- */
+/* Dark solids */
+[data-theme="black"] {
+  --notch-bg: oklch(0.06 0 0);
+  --glass-solid: oklch(0.06 0 0);
+}
+[data-theme="graphite"] {
+  --notch-bg: oklch(0.29 0.012 255);
+  --glass-solid: oklch(0.29 0.012 255);
+}
+/* Candy glass: clear glass with a bright dye */
+[data-theme="candy"] {
+  --glass-dye: 92 34 120;
+  --accent: oklch(0.86 0.13 340);
+  --accent-soft: oklch(0.86 0.13 340 / 0.2);
+  --accent-ink: oklch(0.25 0.08 340);
+}
+/* Light tones share ink, fills and surfaces; each sets its own ground and accent. */
+[data-tone="light"] {
+  --ink-0: oklch(0.22 0.02 var(--tone-hue, 255));
+  --ink-1: oklch(0.36 0.025 var(--tone-hue, 255));
+  --ink-2: oklch(0.48 0.03 var(--tone-hue, 255));
+  --ink-3: oklch(0.62 0.03 var(--tone-hue, 255));
+  --ink-shadow: none;
+  --fill-hover: oklch(0.2 0.03 var(--tone-hue, 255) / 0.07);
+  --fill-active: oklch(0.2 0.03 var(--tone-hue, 255) / 0.12);
+  --fill-track: oklch(0.2 0.03 var(--tone-hue, 255) / 0.16);
+  --hairline: oklch(0.2 0.02 var(--tone-hue, 255) / 0.1);
+  --hairline-strong: oklch(0.2 0.02 var(--tone-hue, 255) / 0.18);
+  --glass-rim: inset 0 0 0 1px oklch(0.2 0.02 var(--tone-hue, 255) / 0.08);
+  --glass-raised: oklch(0.2 0.02 var(--tone-hue, 255) / 0.06);
+  --glass-hover: oklch(0.2 0.02 var(--tone-hue, 255) / 0.1);
+  --glass-press: oklch(0.2 0.02 var(--tone-hue, 255) / 0.14);
+  --danger: oklch(0.55 0.21 25);
+  --danger-soft: oklch(0.55 0.21 25 / 0.14);
+  --warn: oklch(0.55 0.14 65);
+  --warn-soft: oklch(0.6 0.14 65 / 0.16);
+  --selection: oklch(0.6 0.12 var(--tone-hue, 255) / 0.25);
+}
+[data-theme="white"] {
+  --tone-hue: 255;
+  --notch-bg: oklch(0.99 0 0);
+  --glass-solid: oklch(0.99 0 0);
+  --accent: oklch(0.52 0.12 210);
+  --accent-soft: oklch(0.52 0.12 210 / 0.14);
+  --accent-ink: oklch(0.99 0 0);
+  --surface-0: oklch(0.965 0.002 255);
+  --surface-1: oklch(0.99 0 0);
+  --surface-2: oklch(0.93 0.004 255);
+}
+[data-theme="rose"] {
+  --tone-hue: 10;
+  --notch-bg: oklch(0.9 0.05 10);
+  --glass-solid: oklch(0.9 0.05 10);
+  --accent: oklch(0.56 0.17 10);
+  --accent-soft: oklch(0.56 0.17 10 / 0.15);
+  --accent-ink: oklch(0.98 0.01 10);
+  --surface-0: oklch(0.95 0.025 10);
+  --surface-1: oklch(0.975 0.015 10);
+  --surface-2: oklch(0.91 0.035 10);
+}
+[data-theme="lavender"] {
+  --tone-hue: 295;
+  --notch-bg: oklch(0.9 0.045 295);
+  --glass-solid: oklch(0.9 0.045 295);
+  --accent: oklch(0.52 0.16 295);
+  --accent-soft: oklch(0.52 0.16 295 / 0.15);
+  --accent-ink: oklch(0.98 0.01 295);
+  --surface-0: oklch(0.95 0.02 295);
+  --surface-1: oklch(0.975 0.012 295);
+  --surface-2: oklch(0.91 0.03 295);
+}
+[data-theme="peach"] {
+  --tone-hue: 55;
+  --notch-bg: oklch(0.92 0.05 55);
+  --glass-solid: oklch(0.92 0.05 55);
+  --accent: oklch(0.58 0.15 45);
+  --accent-soft: oklch(0.58 0.15 45 / 0.15);
+  --accent-ink: oklch(0.98 0.01 55);
+  --surface-0: oklch(0.96 0.022 55);
+  --surface-1: oklch(0.98 0.012 55);
+  --surface-2: oklch(0.92 0.035 55);
+}
+[data-theme="sakura"] {
+  --tone-hue: 350;
+  --notch-bg: oklch(0.945 0.03 350);
+  --glass-solid: oklch(0.945 0.03 350);
+  --accent: oklch(0.58 0.16 350);
+  --accent-soft: oklch(0.58 0.16 350 / 0.14);
+  --accent-ink: oklch(0.98 0.01 350);
+  --surface-0: oklch(0.965 0.015 350);
+  --surface-1: oklch(0.985 0.008 350);
+  --surface-2: oklch(0.93 0.025 350);
 }

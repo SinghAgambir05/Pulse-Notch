@@ -146,12 +146,21 @@ public sealed class NotchWindow : Form
     private void DockToTop()
     {
         var mi = new Win32.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32.MONITORINFO>() };
-        var mon = Win32.MonitorFromPoint(new Win32.POINT { X = 0, Y = 0 }, Win32.MONITOR_DEFAULTTOPRIMARY);
+        // The chosen screen (by device name), else the primary.
+        var target = Screen.AllScreens.FirstOrDefault(s => s.DeviceName == _app.Config.Notch.Monitor) ?? Screen.PrimaryScreen!;
+        var mon = Win32.MonitorFromPoint(new Win32.POINT { X = target.Bounds.Left + 1, Y = target.Bounds.Top + 1 }, Win32.MONITOR_DEFAULTTOPRIMARY);
         Win32.GetMonitorInfo(mon, ref mi);
         Win32.GetDpiForMonitor(mon, 0, out var dpi, out _);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
         int w = (int)Math.Round(LogicalWidth * scale), h = (int)Math.Round(LogicalHeight * scale);
-        int x = mi.rcMonitor.Left + (mi.rcMonitor.Width - w) / 2;
+        // Left/right: the page pins the island to that side of this window, so the window hugs the edge.
+        int margin = (int)Math.Round(16 * scale);
+        int x = _app.Config.Notch.Position switch
+        {
+            "left" => mi.rcMonitor.Left + margin,
+            "right" => mi.rcMonitor.Right - w - margin,
+            _ => mi.rcMonitor.Left + (mi.rcMonitor.Width - w) / 2,
+        };
         int y = mi.rcMonitor.Top;
         Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST, x, y, w, h, Win32.SWP_NOACTIVATE);
         if (_controller is not null) _controller.Bounds = new Rectangle(0, 0, w, h);
@@ -269,6 +278,32 @@ public sealed class NotchWindow : Form
         }
     }
 
+    // Intent gate for the closed pill. The pill sits over other apps' title bars and tab strips, so
+    // touching it must not steal clicks: it stays click-through until the user clearly means to open it.
+    private enum Intent { Idle, Arming, Open, Yield }
+    private Intent _intent = Intent.Idle;
+    private long _armedAt;
+    private bool _buttonWasDown;
+    private bool _peek;
+
+    private static bool AnyButtonDown() =>
+        (Win32.GetAsyncKeyState(Win32.VK_LBUTTON) & 0x8000) != 0 ||
+        (Win32.GetAsyncKeyState(Win32.VK_RBUTTON) & 0x8000) != 0 ||
+        (Win32.GetAsyncKeyState(Win32.VK_MBUTTON) & 0x8000) != 0;
+
+    /// True when a maximized or fullscreen app window lies under the cursor (we're click-through, so
+    /// WindowFromPoint sees past us). Its title bar or tabs live where the pill is.
+    private bool MaximizedAppUnder(Win32.POINT screen)
+    {
+        var w = Win32.GetAncestor(Win32.WindowFromPoint(screen), Win32.GA_ROOT);
+        if (w == IntPtr.Zero || w == Handle) return false;
+        var cls = Win32.ClassName(w);
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
+        if (Win32.IsZoomed(w)) return true;
+        return Win32.GetWindowRect(w, out var r) && r.Top <= Screen.FromHandle(Handle).Bounds.Top
+            && r.Bottom - r.Top > Screen.FromHandle(Handle).Bounds.Height / 2;
+    }
+
     private void PollHover()
     {
         if (!Win32.GetCursorPos(out var sp)) return;
@@ -278,20 +313,76 @@ public sealed class NotchWindow : Form
         hit.Inflate(HitSlop, HitSlop);
         var inside = _bounds.Width > 0 && hit.Contains(p.X, p.Y);
         var captured = Win32.GetCapture() == Handle;
-        SetInteractive(inside || captured || _dragOver);
+        var down = AnyButtonDown();
+        var pressed = down && !_buttonWasDown;
+        _buttonWasDown = down;
 
-        if (inside != _hoverInside)
+        bool interactive, hover;
+        if (_expanded || captured || _dragOver)
         {
-            _hoverInside = inside;
-            if (!inside && _comp is not null && !captured)
+            // An open card is ours: it takes input across its whole footprint.
+            _intent = inside ? Intent.Open : Intent.Idle;
+            interactive = inside || captured || _dragOver;
+            hover = inside;
+        }
+        else if (!inside)
+        {
+            _intent = Intent.Idle;
+            interactive = false;
+            hover = false;
+        }
+        else
+        {
+            var trigger = _app.Config.Notch.OpenTrigger;
+            if (_intent == Intent.Idle)
+            {
+                // Arriving with a button already held is a drag (a file for the shelf, or a window): let it in
+                // so the drop target sees it. Anything else starts the hover timer.
+                _intent = down ? Intent.Open : Intent.Arming;
+                _armedAt = Environment.TickCount64;
+            }
+            if (_intent == Intent.Arming && pressed) _intent = Intent.Yield; // the click was for what's underneath
+            if (_intent == Intent.Arming)
+            {
+                var screen = new Win32.POINT { X = sp.X, Y = sp.Y };
+                var atEdge = sp.Y <= Screen.FromHandle(Handle).Bounds.Top + 1;
+                var rested = Environment.TickCount64 - _armedAt >= _app.Config.Notch.HoverDelayMs;
+                var open = trigger switch
+                {
+                    "edge" => atEdge,
+                    "click" => true, // the pill itself takes the click
+                    "hover" => rested || atEdge,
+                    _ => atEdge || (rested && !MaximizedAppUnder(screen)),
+                };
+                if (open) _intent = Intent.Open;
+            }
+            interactive = _intent == Intent.Open;
+            hover = _intent == Intent.Open && trigger != "click";
+        }
+
+        SetInteractive(interactive);
+        SetPeek(inside && !_expanded && (_intent == Intent.Yield || (_intent == Intent.Arming && down)));
+
+        if (hover != _hoverInside)
+        {
+            _hoverInside = hover;
+            if (!hover && _comp is not null && !captured)
             {
                 // The window stops receiving input once click-through; give the page its pointerleave.
                 try { _comp.SendMouseInput(CoreWebView2MouseEventKind.Leave, CoreWebView2MouseEventVirtualKeys.None, 0, Point.Empty); } catch { }
                 _trackingLeave = false;
             }
-            if (inside) _backdrop?.Now(); // fresh pixels before the card opens
-            if (_view is not null) _app.Hub.PublishTo(_view, "hover", new { inside });
+            if (hover) _backdrop?.Now(); // fresh pixels before the card opens
+            if (_view is not null) _app.Hub.PublishTo(_view, "hover", new { inside = hover });
         }
+    }
+
+    /// While a click goes through to the app underneath, fade the pill so the user sees what they're clicking.
+    private void SetPeek(bool on)
+    {
+        if (on == _peek) return;
+        _peek = on;
+        if (_view is not null) _app.Hub.PublishTo(_view, "peek", new { on });
     }
 
     private void SetInteractive(bool on)
@@ -315,8 +406,25 @@ public sealed class NotchWindow : Form
     // ---------------- state from the page ----------------
 
     /// <summary>Live glass runs for Glass and Acrylic when enabled in Settings; Solid needs no backdrop.</summary>
-    public void ApplyLiveGlass() =>
+    public void ApplyLiveGlass()
+    {
+        _backdrop?.SetHideAlways(_app.Config.Notch.HideFromCapture);
         _backdrop?.SetEnabled(_app.Config.Notch.LiveGlass && _app.Config.AppearanceMaterial != "solid");
+    }
+
+    /// <summary>Open/close shortcut: the page owns the open state, so ask it to flip.</summary>
+    public void ToggleOpen()
+    {
+        if (!Visible && _app.Config.Notch.Enabled) Show();
+        if (_view is not null) _app.Hub.PublishTo(_view, "command", new { cmd = "toggle" });
+    }
+
+    /// <summary>Hide shortcut: tucks the island away until pressed again (not saved).</summary>
+    public void ToggleHidden()
+    {
+        if (Visible) Hide();
+        else if (_app.Config.Notch.Enabled) { Show(); DockToTop(); }
+    }
 
     public void SetExpanded(bool expanded)
     {

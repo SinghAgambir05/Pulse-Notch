@@ -53,6 +53,15 @@ public sealed class AppState
     public LevelsState Levels { get; set; } = LevelsState.Unknown;
     public bool IsAdmin { get; set; }
     public bool StartupRegistered { get; set; }
+    /// <summary>Windows' own time format uses a 24-hour clock.</summary>
+    public bool Clock24 { get; set; } = global::System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H');
+    public SystemStats System { get; set; } = SystemStats.Unknown;
+}
+
+/// <summary>Live readings for the pill's resting face. Null = not available on this PC.</summary>
+public sealed record SystemStats(double? Cpu, int? Battery, bool Charging, double? TempC)
+{
+    public static readonly SystemStats Unknown = new(null, null, false, null);
 }
 
 public static class Epoch

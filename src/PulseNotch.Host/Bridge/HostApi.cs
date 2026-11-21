@@ -46,6 +46,8 @@ public sealed class HostApi
     public bool SetStartWithWindows(bool enabled) => _app.SetStartWithWindows(enabled);
 
     public void SetExpanded(bool expanded) => _app.Notch?.SetExpanded(expanded);
+    public void SetLastTab(string id) => _app.SetLastTab(id);
+    public string ListScreens() => JsonSerializer.Serialize(_app.ListScreens(), Json.Options);
     public void OpenSettings() => _app.ShowSettings();
     public void Quit() => _app.Quit();
 

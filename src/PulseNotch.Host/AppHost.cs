@@ -27,6 +27,7 @@ public sealed class AppHost : ApplicationContext
     public NotchWindow? Notch { get; private set; }
     public LevelsService Levels { get; }
     public FullscreenDetector Fullscreen { get; }
+    public SystemStatsService Stats { get; }
 
     private readonly LanServer _lan = new();
     private WallpaperWindow? _wallpaper;
@@ -38,6 +39,8 @@ public sealed class AppHost : ApplicationContext
 
     private readonly HotkeyService _hotkeys = new();
     private int? _micHotkeyId;
+    private readonly List<int> _islandKeys = new();
+    private System.Windows.Forms.Timer? _saveSoon;
     private SettingsWindow? _settings;
     private TaskbarWindow? _taskbar;
     private readonly NotifyIcon _tray;
@@ -58,6 +61,7 @@ public sealed class AppHost : ApplicationContext
         Notifications = new NotificationService(Hub);
         Fullscreen = new FullscreenDetector(OwnWindows);
         Game = new GameService(Hub, Fullscreen, _isAdmin);
+        Stats = new SystemStatsService(s => { Hub.State.System = s; Hub.Publish("system", s); });
         Levels = new LevelsService(Hub);
         TaskbarApps = new TaskbarAppsService(Hub, OwnWindows);
 
@@ -257,6 +261,33 @@ public sealed class AppHost : ApplicationContext
         // Tiles removed from config (e.g. "Return all to island" in Settings) close here.
         if (previous is not null) SyncTiles();
 
+        // Island shortcuts: open/close, hide, play/pause
+        var n = Config.Notch;
+        if (previous is null || previous.Notch.ToggleHotkey != n.ToggleHotkey || previous.Notch.HideHotkey != n.HideHotkey || previous.Notch.PlayPauseHotkey != n.PlayPauseHotkey)
+        {
+            foreach (var id in _islandKeys) _hotkeys.Unregister(id);
+            _islandKeys.Clear();
+            var taken = new List<string>();
+            void Bind(string combo, Action a)
+            {
+                if (string.IsNullOrWhiteSpace(combo)) return;
+                if (_hotkeys.Register(combo, a) is int id) _islandKeys.Add(id); else taken.Add(combo);
+            }
+            Bind(n.ToggleHotkey, () => Notch?.ToggleOpen());
+            Bind(n.HideHotkey, () => Notch?.ToggleHidden());
+            Bind(n.PlayPauseHotkey, () => _ = Media.PlayPause());
+            if (taken.Count > 0) _tray.ShowBalloonTip(4000, "PulseNotch", $"{string.Join(", ", taken)} {(taken.Count == 1 ? "is" : "are")} taken by another app. Pick another shortcut in Settings.", ToolTipIcon.Warning);
+        }
+
+        // Live readings for the pill's resting face
+        Stats.Configure(n.RestingFace);
+
+        // Placement and capture
+        if (previous is not null && (previous.Notch.Position != n.Position || previous.Notch.Monitor != n.Monitor))
+            Notch?.Redock();
+        if (previous is not null && previous.Notch.HideFromCapture != n.HideFromCapture)
+            Notch?.ApplyLiveGlass();
+
         // Notch visibility
         if (Notch is not null && previous is not null && previous.Notch.Enabled != Config.Notch.Enabled)
         {
@@ -277,6 +308,32 @@ public sealed class AppHost : ApplicationContext
         _ = ApplyServices(previous);
         Hub.Publish("config", next);
     }
+
+    /// <summary>The card's current tab, so it reopens there (even after a restart). Saved quietly a moment later.</summary>
+    public void SetLastTab(string id)
+    {
+        if (!Config.Notch.RememberTab || Config.Notch.LastTab == id || !AppConfig.TabIds.Contains(id)) return;
+        Config.Notch.LastTab = id;
+        _saveSoon ??= new System.Windows.Forms.Timer { Interval = 1500 };
+        _saveSoon.Stop();
+        _saveSoon.Tick -= SaveSoonTick;
+        _saveSoon.Tick += SaveSoonTick;
+        _saveSoon.Start();
+    }
+
+    private void SaveSoonTick(object? sender, EventArgs e)
+    {
+        _saveSoon!.Stop();
+        try { ConfigStore.Save(Config); } catch (Exception ex) { Log.Error("Saving config failed", ex); }
+    }
+
+    /// <summary>Screens for the Settings picker: device name, a readable label, and whether it's the primary.</summary>
+    public object[] ListScreens() => Screen.AllScreens.Select((s, i) => (object)new
+    {
+        id = s.DeviceName,
+        label = $"Screen {i + 1}{(s.Primary ? " (main)" : "")} · {s.Bounds.Width}×{s.Bounds.Height}",
+        primary = s.Primary,
+    }).ToArray();
 
     public bool SetStartWithWindows(bool enabled)
     {
