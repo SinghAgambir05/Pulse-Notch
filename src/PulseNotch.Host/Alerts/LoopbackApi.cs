@@ -100,11 +100,6 @@ public sealed class LoopbackApi : IDisposable
                 .ToDictionary(x => x[..x.IndexOf(':')].Trim().ToLowerInvariant(), x => x[(x.IndexOf(':') + 1)..].Trim());
             if (method == "GET" && path == "/health") { await Reply(stream, 200, "{\"ok\":true,\"app\":\"PulseNotch\"}"); return; }
             if (method != "POST") { await Reply(stream, 405, "{}"); return; }
-            if (!headers.TryGetValue("authorization", out var auth) || auth != $"Bearer {Current?.Token}")
-            {
-                await Reply(stream, 401, "{\"error\":\"missing or wrong token (see api.json)\"}");
-                return;
-            }
             var len = headers.TryGetValue("content-length", out var cl) && int.TryParse(cl, out var n) ? Math.Clamp(n, 0, 1_000_000) : 0;
             var body = new byte[len];
             var read = 0;
@@ -115,6 +110,13 @@ public sealed class LoopbackApi : IDisposable
                 read += r;
             }
             var json = Encoding.UTF8.GetString(body, 0, read);
+            // Checked after the body is read: closing a socket with unread bytes resets the connection,
+            // and the caller would see a dropped connection instead of the 401.
+            if (!headers.TryGetValue("authorization", out var auth) || auth != $"Bearer {Current?.Token}")
+            {
+                await Reply(stream, 401, "{\"error\":\"missing or wrong token (see api.json)\"}");
+                return;
+            }
             var ok = path switch
             {
                 "/notify" => Hooks.Generic(_alerts, json),
@@ -134,6 +136,9 @@ public sealed class LoopbackApi : IDisposable
         var head = $"HTTP/1.1 {code} {(code == 200 ? "OK" : "Error")}\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n";
         await s.WriteAsync(Encoding.ASCII.GetBytes(head));
         await s.WriteAsync(bytes);
+        await s.FlushAsync();
+        // Finish our side cleanly so the caller reads the whole response before the socket closes.
+        try { s.Socket.Shutdown(System.Net.Sockets.SocketShutdown.Send); } catch { }
     }
 
     public void Stop()
