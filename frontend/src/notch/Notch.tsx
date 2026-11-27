@@ -7,7 +7,7 @@ import type { Bridge } from "../bridge/bridge";
 import { destroyGlass, initGlass, holdGlass, refreshGlass, wakeGlass } from "../lib/glass";
 import { motionTokens, px } from "../lib/motion";
 import { mmss } from "../lib/format";
-import { useStore, useTicker } from "../state/store";
+import { clearLiveAlert, useStore, useTicker } from "../state/store";
 import { MediaPanel } from "./panels/MediaPanel";
 import { ClipboardPanel } from "./panels/ClipboardPanel";
 import { ShelfPanel } from "./panels/ShelfPanel";
@@ -15,6 +15,7 @@ import { AlertsPanel } from "./panels/AlertsPanel";
 import { LevelsPanel } from "./panels/LevelsPanel";
 import { HudIndicator } from "./Hud";
 import { WidgetsPanel } from "./widgets/Widgets";
+import { ActivityList, AlertStrip } from "./alerts";
 import { focusLeft, useFocus } from "./widgets/data";
 import { useDetachDrag } from "./useDetachDrag";
 
@@ -90,16 +91,38 @@ function PillStatus({ state }: { state: AppState }) {
   const face = state.config.notch.restingFace;
   if (media && (face === "auto" || state.config.notch.musicOnPill)) {
     return (
-      <div className="flex w-full items-center justify-between pl-2 pr-3" data-testid="pill-media">
-        {media.artwork ? (
-          <img src={media.artwork} alt="" className="size-6 rounded-[6px] object-cover" draggable={false} />
-        ) : (
-          <Music2 size={15} className="text-ink-1" aria-hidden />
-        )}
-        <span className="flex items-center gap-2">
+      <div
+        className="flex w-full items-center gap-2 pl-2 pr-3"
+        data-testid="pill-media"
+        style={{ ["--eq-color" as string]: state.config.media.artGlow && media.accent ? `color-mix(in oklch, ${media.accent} 75%, white)` : "var(--ink-0)" }}
+      >
+        <AnimatePresence initial={false} mode="popLayout">
+          {media.artwork ? (
+            <motion.img
+              key={media.artwork.slice(-48)}
+              src={media.artwork}
+              alt=""
+              className="size-6 shrink-0 rounded-[7px] object-cover"
+              draggable={false}
+              initial={{ opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1, transition: { duration: 0.25 } }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
+            />
+          ) : (
+            <Music2 size={15} className="shrink-0 text-ink-1" aria-hidden />
+          )}
+        </AnimatePresence>
+        <span className="min-w-0 flex-1 overflow-hidden">
+          {state.config.media.pillTitle && (
+            <span className="marquee block whitespace-nowrap text-2xs text-ink-1" data-testid="pill-title">
+              <span>{media.title}{media.artist ? ` — ${media.artist}` : ""}</span>
+            </span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
           {shelf.length > 0 && <span className="num text-2xs text-ink-2">{shelf.length}</span>}
-          <span className={`eq ${media.isPlaying ? "is-playing" : ""}`} aria-label={media.isPlaying ? "Playing" : "Paused"}>
-            <i /><i /><i />
+          <span className={`eq ${media.isPlaying ? "is-playing" : ""}`} aria-label={media.isPlaying ? "Playing" : "Paused"} data-testid="pill-eq">
+            <i /><i /><i /><i />
           </span>
         </span>
       </div>
@@ -231,7 +254,7 @@ function MicControl({ state, bridge }: { state: AppState; bridge: Bridge }) {
 
 /* ---------------- Notch shell ---------------- */
 export function Notch() {
-  const { state, bridge, hoverInside, peek, hostDrag, hud, backdrop } = useStore();
+  const { state, bridge, hoverInside, peek, hostDrag, hud, backdrop, liveAlert } = useStore();
   const backdropRef = useRef<HTMLDivElement>(null);
   const [hudVisible, setHudVisible] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -262,7 +285,7 @@ export function Notch() {
   const gameOn = !!(game?.active && state?.config.game.enabled);
   // A ringing reminder slides in over everything, fullscreen games included, until it's handled.
   const ringing = state?.reminders.find((r) => r.ringing) ?? null;
-  const mode: Mode = expanded ? "expanded" : ringing ? "alert" : gameOn ? (game!.mode === "hidden" ? "hidden" : "game") : "collapsed";
+  const mode: Mode = expanded ? "expanded" : ringing || liveAlert ? "alert" : gameOn ? (game!.mode === "hidden" ? "hidden" : "game") : "collapsed";
 
   // Appearance: the host sets <html data-material> before first paint; config changes switch live.
   // LiquidGL (WebGL/WebGPU) only exists while Glass is selected.
@@ -350,6 +373,19 @@ export function Notch() {
 
   // Open/close shortcut from the host.
   const { command } = useStore();
+
+  // How long an alert stays out: done/info for the configured seconds, needs-input until handled
+  // (a minute at most), progress while it keeps updating.
+  useEffect(() => {
+    if (!liveAlert) return;
+    const secs = state?.config.alerts.seconds ?? 6;
+    const ms =
+      liveAlert.kind === "needs-input" ? 60_000
+      : liveAlert.kind === "progress" ? ((liveAlert.progress ?? 0) >= 1 ? 2500 : 30_000)
+      : secs * 1000;
+    const t = setTimeout(() => clearLiveAlert(liveAlert.id), ms);
+    return () => clearTimeout(t);
+  }, [liveAlert?.id, liveAlert?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!command || mode === "game" || mode === "hidden") return;
     if (expanded) close();
@@ -562,6 +598,18 @@ export function Notch() {
             </motion.button>
           )}
 
+          {mode === "alert" && !ringing && liveAlert && (
+            <motion.div
+              key={`a-${liveAlert.id}`}
+              className="size-full"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0, transition: mt.content }}
+              exit={{ opacity: 0, transition: mt.contentExit }}
+            >
+              <AlertStrip alert={liveAlert} native={bridge.native} onDone={() => clearLiveAlert(liveAlert.id)} />
+            </motion.div>
+          )}
+
           {mode === "alert" && ringing && (
             <motion.div
               key="alert"
@@ -669,7 +717,7 @@ export function Notch() {
                     {tab === "widgets" && <WidgetsPanel state={state} bridge={bridge} exclude={detached as Set<string>} />}
                     {tab === "clipboard" && <ClipboardPanel items={state.clipboard} native={bridge.native} max={state.config.clipboard.maxItems} />}
                     {tab === "shelf" && <ShelfPanel items={state.shelf} phone={state.phone} native={bridge.native} dragActive={dragActive} />}
-                    {tab === "alerts" && <AlertsPanel state={state.notifications} native={bridge.native} />}
+                    {tab === "alerts" && (state.alerts.length > 0 ? <ActivityList alerts={state.alerts} native={bridge.native} /> : <AlertsPanel state={state.notifications} native={bridge.native} />)}
                     {tab === "levels" && <LevelsPanel levels={state.levels} native={bridge.native} />}
                   </motion.div>
                 </AnimatePresence>

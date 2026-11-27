@@ -54,6 +54,40 @@ internal static class SelfTest
         var admin = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
         Check("elevation", () => true, admin ? "admin: FPS via ETW available" : "standard user: FPS shows --");
 
+        // 7. Alerts: local API with token, and agent hook payloads.
+        var hub = new PulseNotch.Bridge.EventHub();
+        var cfg = new AppConfig();
+        var alerts = new PulseNotch.Alerts.AlertService(hub, () => cfg, a => a());
+        using (var api = new PulseNotch.Alerts.LoopbackApi(alerts))
+        {
+            api.Start(0, writeInfo: false);
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var url = $"http://127.0.0.1:{api.Current!.Port}";
+            Check("alert API: health", () => http.GetStringAsync(url + "/health").Result.Contains("PulseNotch"));
+            Check("alert API: rejects a missing token", () =>
+                http.PostAsync(url + "/notify", new StringContent("{\"title\":\"x\"}")).Result.StatusCode == System.Net.HttpStatusCode.Unauthorized);
+            Check("alert API: notify with token", () =>
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, url + "/notify") { Content = new StringContent("{\"title\":\"Build done\",\"body\":\"12 passed\",\"source\":\"CI\"}") };
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", api.Current!.Token);
+                return http.Send(req).IsSuccessStatusCode && hub.State.Alerts.Any(a => a.Title == "Build done" && a.Body == "12 passed");
+            });
+        }
+        Check("hooks: Claude Code Stop reads the last reply", () =>
+        {
+            var t = Path.Combine(Path.GetTempPath(), "pulsenotch-transcript.jsonl");
+            File.WriteAllText(t, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"## Done\\nAll 80 tests pass.\"}]}}\n");
+            var ok = PulseNotch.Alerts.Hooks.Claude(alerts, JsonSerializer.Serialize(new { hook_event_name = "Stop", transcript_path = t, cwd = @"D:\Projects\PulseNotch", session_id = "s1" }));
+            File.Delete(t);
+            return ok && hub.State.Alerts[0].Title == "Claude Code finished · PulseNotch" && hub.State.Alerts[0].Body == "Done";
+        });
+        Check("hooks: Claude Code Notification needs input", () =>
+            PulseNotch.Alerts.Hooks.Claude(alerts, "{\"hook_event_name\":\"Notification\",\"message\":\"Claude needs your permission to use Bash\",\"session_id\":\"s2\"}")
+            && hub.State.Alerts[0].Kind == "needs-input");
+        Check("hooks: Codex turn complete", () =>
+            PulseNotch.Alerts.Hooks.Codex(alerts, "{\"type\":\"agent-turn-complete\",\"last-assistant-message\":\"Refactor done.\"}")
+            && hub.State.Alerts[0].Title.StartsWith("Codex finished") && hub.State.Alerts[0].Body == "Refactor done.");
+
         var report = new { exe = StartupRegistration.ExePath, passed = results.All(r => (bool)r.GetType().GetProperty("ok")!.GetValue(r)!), results };
         var path = Path.Combine(Path.GetTempPath(), "pulsenotch-selftest.json");
         File.WriteAllText(path, JsonSerializer.Serialize(report, Json.Pretty));

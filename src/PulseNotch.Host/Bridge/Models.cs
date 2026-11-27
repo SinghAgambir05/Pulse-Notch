@@ -7,7 +7,11 @@ namespace PulseNotch.Bridge;
 public sealed record NowPlaying(
     string Title, string Artist, string Album, string App, string? Artwork,
     bool IsPlaying, double Position, double Duration, long UpdatedAt,
-    bool CanSeek, bool CanNext, bool CanPrev);
+    bool CanSeek, bool CanNext, bool CanPrev,
+    string? Accent = null, string SessionId = "");
+
+/// <summary>A media session Windows knows about (one per app or browser tab group).</summary>
+public sealed record MediaSessionInfo(string Id, string App, string Title, bool Playing);
 
 public sealed record MicState(bool Available, bool Muted, bool InUse, long? InUseSince, string DeviceName, string Hotkey);
 
@@ -59,6 +63,9 @@ public sealed class AppState
     public List<PulseNotch.Services.ReminderService.Reminder> Reminders { get; set; } = new();
     /// <summary>Apps seen reporting media this session (for the "hide these apps" picker).</summary>
     public List<string> MediaApps { get; set; } = new();
+    public List<MediaSessionInfo> MediaSessions { get; set; } = new();
+    public List<PulseNotch.Alerts.Alert> Alerts { get; set; } = new();
+    public int AlertApiPort { get; set; }
 }
 
 /// <summary>Live readings for the pill's resting face. Null = not available on this PC.</summary>

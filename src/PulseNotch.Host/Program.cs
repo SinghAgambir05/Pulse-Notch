@@ -12,6 +12,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Contains("--selftest")) return SelfTest.Run();
+        // Alerts from scripts and agent hooks: post to the running app and exit (no UI, no single-instance lock).
+        if (args.Length > 0 && args[0] is "notify" or "hook") return PulseNotch.Alerts.Cli.Run(args);
 
         using var mutex = new Mutex(initiallyOwned: true, MutexName, out var isFirst);
         if (!isFirst && args.Contains("--after-restart"))

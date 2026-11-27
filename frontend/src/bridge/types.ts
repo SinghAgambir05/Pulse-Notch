@@ -29,7 +29,23 @@ export interface NowPlaying {
   canSeek: boolean;
   canNext: boolean;
   canPrev: boolean;
+  accent?: string | null; // most vivid artwork colour, "#rrggbb"
+  sessionId?: string;
 }
+export interface MediaSessionInfo { id: string; app: string; title: string; playing: boolean }
+export type AlertKind = "done" | "needs-input" | "progress" | "info";
+export interface Alert {
+  id: string;
+  source: string;
+  title: string;
+  body: string;
+  kind: AlertKind;
+  icon: string;
+  at: number;
+  progress: number | null;
+  action: string;
+}
+export interface ConnectionStatus { tool: "claude" | "codex"; installed: boolean; connected: boolean; file: string; note: string }
 
 export interface MicState {
   available: boolean;
@@ -149,7 +165,8 @@ export interface Config {
     hideHotkey: string;
     playPauseHotkey: string;
   };
-  media: { enabled: boolean; lyrics: boolean; hiddenApps: string[]; progressStyle: "line" | "bar" | "dots"; artGlow: boolean };
+  media: { enabled: boolean; lyrics: boolean; hiddenApps: string[]; progressStyle: "line" | "bar" | "dots"; artGlow: boolean; pillTitle: boolean };
+  alerts: { enabled: boolean; attention: boolean; downloads: boolean; watchFolders: string[]; seconds: number; apiPort: number };
   widgets: {
     items: WidgetInstance[];
     locationName: string;
@@ -189,6 +206,9 @@ export interface AppState {
   startupRegistered: boolean;
   clock24: boolean;
   reminders: Reminder[];
+  alerts: Alert[];
+  alertApiPort: number;
+  mediaSessions: MediaSessionInfo[];
   mediaApps: string[];
   system: SystemStats;
 }
@@ -210,6 +230,9 @@ export type HostEvent =
   | { type: "peek"; payload: { on: boolean } }
   | { type: "system"; payload: SystemStats }
   | { type: "reminders"; payload: Reminder[] }
+  | { type: "alert"; payload: Alert }
+  | { type: "alerts"; payload: Alert[] }
+  | { type: "mediaSessions"; payload: MediaSessionInfo[] }
   | { type: "mediaApps"; payload: string[] }
   | { type: "lyrics"; payload: Lyrics }
   | { type: "probe"; payload: ProbeResult }
@@ -257,6 +280,17 @@ export interface NativeApi {
   GetData(key: string): Promise<string>;
   SetData(key: string, json: string): Promise<void>;
   RunProbe(requestId: string, kind: string, target: string): Promise<void>;
+  MediaSelectSession(id: string): Promise<void>;
+  MediaFocusPlayer(): Promise<void>;
+  MediaAppVolume(delta: number): Promise<number>;
+  AlertRun(id: string): Promise<void>;
+  AlertDismiss(id: string): Promise<void>;
+  AlertClear(): Promise<void>;
+  AlertTest(): Promise<void>;
+  ConnectionStatus(): Promise<string>;
+  ConnectionPreview(tool: string, connect: boolean): Promise<string>;
+  ConnectionApply(tool: string, connect: boolean): Promise<string>;
+  PickFolder(): Promise<string>;
   ListScreens(): Promise<string>;
   OpenSettings(): Promise<void>;
   Quit(): Promise<void>;

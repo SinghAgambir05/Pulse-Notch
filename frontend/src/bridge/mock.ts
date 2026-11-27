@@ -18,6 +18,7 @@ const tracks: Omit<NowPlaying, "updatedAt" | "position" | "isPlaying">[] = [
     album: "Harbour Lights",
     app: "Spotify",
     artwork: artwork("#1d6f7a", "#0d1b2e", "#f2b46b"),
+    accent: "#f2b46b",
     duration: 214,
     canSeek: true,
     canNext: true,
@@ -29,6 +30,7 @@ const tracks: Omit<NowPlaying, "updatedAt" | "position" | "isPlaying">[] = [
     album: "Static Season",
     app: "Microsoft Edge",
     artwork: artwork("#7a3b1d", "#1a0f18", "#9ee0d6"),
+    accent: "#9ee0d6",
     duration: 187,
     canSeek: true,
     canNext: true,
@@ -48,7 +50,8 @@ const defaultConfig = (): Config => ({
     ],
     hideFromCapture: false, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
   },
-  media: { enabled: true, lyrics: false, hiddenApps: [], progressStyle: "line", artGlow: true },
+  media: { enabled: true, lyrics: false, hiddenApps: [], progressStyle: "line", artGlow: true, pillTitle: false },
+  alerts: { enabled: true, attention: true, downloads: true, watchFolders: [], seconds: 6, apiPort: 47615 },
   widgets: {
     items: [
       { id: "w-clock", kind: "clock", options: {} },
@@ -117,6 +120,12 @@ export function createMockBridge(): Bridge {
     clock24: true,
     system: { cpu: 14, battery: 82, charging: false, tempC: 52, ram: 61, uptimeMinutes: 312 },
     reminders: [],
+    alerts: [],
+    alertApiPort: 47615,
+    mediaSessions: [
+      { id: "Spotify.exe", app: "Spotify", title: "Night Ferry", playing: true },
+      { id: "Chrome", app: "Google Chrome", title: "Lo-fi beats to study to", playing: false },
+    ],
     mediaApps: ["Spotify", "Google Chrome"],
   };
   const material = params.get("material");
@@ -159,6 +168,18 @@ export function createMockBridge(): Bridge {
 
   let phoneTimer: ReturnType<typeof setTimeout> | undefined;
   const data = new Map<string, string>();
+  const mockLog: string[] = [];
+  let appVolume = 0.6;
+  const connections = [
+    { tool: "claude", installed: true, connected: false, file: "C:\\Users\\you\\.claude\\settings.json", note: "" },
+    { tool: "codex", installed: true, connected: false, file: "C:\\Users\\you\\.codex\\config.toml", note: "" },
+  ];
+  const pushAlert = (a: { source: string; title: string; body: string; kind: string; icon: string; id?: string; progress?: number; action?: string }) => {
+    const alert = { id: a.id ?? `a${Math.random().toString(36).slice(2, 8)}`, source: a.source, title: a.title, body: a.body, kind: a.kind as "done", icon: a.icon, at: now(), progress: a.progress ?? null, action: a.action ?? "" };
+    state.alerts = [alert, ...state.alerts.filter((x) => x.id !== alert.id)];
+    emit({ type: "alert", payload: alert });
+    emit({ type: "alerts", payload: clone(state.alerts) });
+  };
   const reminderEmit = () => {
     state.reminders.sort((a, b) => a.due - b.due);
     emit({ type: "reminders", payload: clone(state.reminders) });
@@ -197,6 +218,38 @@ export function createMockBridge(): Bridge {
       state.reminders = state.reminders.filter((x) => x.id !== id);
       reminderEmit();
     },
+    async MediaSelectSession(id: string) {
+      const s = state.mediaSessions.find((x) => x.id === id);
+      if (s && state.media) {
+        state.media = { ...state.media, title: s.title, app: s.app, sessionId: s.id, isPlaying: s.playing };
+        emit({ type: "media", payload: clone(state.media) });
+      }
+    },
+    async MediaFocusPlayer() { mockLog.push("focus-player"); },
+    async MediaAppVolume(delta: number) {
+      appVolume = Math.min(1, Math.max(0, appVolume + delta));
+      return appVolume;
+    },
+    async AlertRun(id: string) { mockLog.push(`alert-run:${id}`); },
+    async AlertDismiss(id: string) {
+      state.alerts = state.alerts.filter((a) => a.id !== id);
+      emit({ type: "alerts", payload: clone(state.alerts) });
+    },
+    async AlertClear() {
+      state.alerts = [];
+      emit({ type: "alerts", payload: [] });
+    },
+    async AlertTest() { pushAlert({ source: "PulseNotch", title: "This is a test alert", body: "Agents, scripts and apps will show up like this.", kind: "done", icon: "app" }); },
+    async ConnectionStatus() { return JSON.stringify(connections); },
+    async ConnectionPreview(tool: string, connect: boolean) {
+      return connect ? `In C:\\Users\\you\\.${tool}\\settings, add the PulseNotch hooks.` : `Remove the PulseNotch hooks from ${tool}.`;
+    },
+    async ConnectionApply(tool: string, connect: boolean) {
+      const c = connections.find((x) => x.tool === tool);
+      if (c) c.connected = connect;
+      return connect ? "Connected." : "Disconnected.";
+    },
+    async PickFolder() { return "D:\\Exports"; },
     async GetData(key: string) { return data.get(key) ?? "null"; },
     async SetData(key: string, json: string) { data.set(key, json); },
     async RunProbe(id: string, kind: string, target: string) {
@@ -408,6 +461,12 @@ export function createMockBridge(): Bridge {
     system(stats: Partial<AppState["system"]>) {
       state.system = { ...state.system, ...stats };
       emit({ type: "system", payload: state.system });
+    },
+    alert(a: { source: string; title: string; body: string; kind: string; icon: string; id?: string; progress?: number; action?: string }) {
+      pushAlert(a);
+    },
+    log() {
+      return [...mockLog];
     },
     remind(text: string, inMs = 0) {
       void native.AddReminder(text, Date.now() + inMs, "none");

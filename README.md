@@ -69,6 +69,18 @@ That's it. To change anything, run `PulseNotch.exe` again while it's already run
 
 **Reminders.** Set a time and a repeat (once, daily, weekdays or weekly). When it's due, the island slides out with the reminder over whatever you're doing, fullscreen games included. Press **Snooze 10 min** or **Done**.
 
+**Alerts from anything.** When an agent finishes or an app needs you, the island slides out with a two-line alert. Click it to jump to that window. The bell tab keeps the history. Set it up in Settings › Connections:
+- **Claude Code and Codex CLI:** one click each, after a preview of the exact line it adds to their config. You get "Claude Code finished · your-project" with the first line of the reply, and "needs you" when it's waiting for permission.
+- **Any app asking for attention:** when Claude, Antigravity, a chat app or an installer flashes its taskbar button, you see "<App> needs you".
+- **Finished downloads and exports:** downloads from any browser, plus folders you choose for renders and builds.
+- **Scripts and other tools:** run `PulseNotch.exe notify "Render finished" "final_cut.mp4" --source Resolve`. Add `--kind progress --progress 0.4 --id job1` to show a live progress bar.
+
+**Now playing.** Works with Spotify, YouTube and Netflix in a browser, VLC, Apple Music, and anything else that shows up in Windows' own media controls.
+- **Closed:** the artwork and an equaliser in the album's colour.
+- **Open:** big artwork (click it to bring the player forward), a draggable progress bar with elapsed and remaining time, and large controls that respond the moment you click.
+- **Volume:** scroll over the card to change that app's volume.
+- **Several players:** when more than one app is playing, choose which one to show.
+
 **Lyrics.** Turn on Settings › Media › Lyrics and the song's lyrics follow along on the Now playing card. They come from [LRCLIB](https://lrclib.net), a free lyrics database. You can also hide media from apps you don't want on the island, and choose a line, bar or dotted progress bar.
 
 **Also included**
@@ -130,6 +142,8 @@ Everything stays on your PC. There's no account and no telemetry. PulseNotch onl
 - **Currency rates:** [Frankfurter](https://frankfurter.dev).
 - **Lyrics:** [LRCLIB](https://lrclib.net).
 - **Ping and website checks:** the hosts you choose.
+
+The alert API listens on 127.0.0.1 only and needs a token from `%AppData%\PulseNotch\api.json`, so nothing else on your network can send you alerts.
 
 - Clipboard history lives in memory. Only items you pin are saved to disk.
 - Live glass pictures of your screen are used immediately and never saved or sent anywhere.

@@ -32,6 +32,10 @@ public sealed class AppHost : ApplicationContext
     public ReminderService Reminders { get; }
     public ProbeService Probes { get; }
     public DataStore Data { get; } = new();
+    public PulseNotch.Alerts.AlertService Alerts { get; }
+    private PulseNotch.Alerts.LoopbackApi? _api;
+    private PulseNotch.Alerts.AttentionWatcher? _attention;
+    private PulseNotch.Alerts.FolderWatcher? _folders;
 
     private readonly LanServer _lan = new();
     private WallpaperWindow? _wallpaper;
@@ -69,6 +73,7 @@ public sealed class AppHost : ApplicationContext
         Lyrics = new LyricsService(Hub);
         Reminders = new ReminderService(Hub);
         Probes = new ProbeService(Hub);
+        Alerts = new PulseNotch.Alerts.AlertService(Hub, () => Config);
         Levels = new LevelsService(Hub);
         TaskbarApps = new TaskbarAppsService(Hub, OwnWindows);
 
@@ -290,6 +295,21 @@ public sealed class AppHost : ApplicationContext
         Stats.Configure(n.RestingFace, Config.Widgets.Items.Any(w => w.Kind is "pcstats" or "battery" or "uptime"));
         Media.SetHiddenApps(Config.Media.HiddenApps);
 
+        // System-wide alerts: local API (scripts, agent hooks), apps asking for attention, finished downloads.
+        var al = Config.Alerts;
+        if (previous is null || previous.Alerts.ApiPort != al.ApiPort)
+        {
+            _api ??= new PulseNotch.Alerts.LoopbackApi(Alerts);
+            _api.Start(al.ApiPort);
+            Hub.State.AlertApiPort = _api.Current?.Port ?? 0;
+        }
+        _attention ??= new PulseNotch.Alerts.AttentionWatcher(Alerts);
+        _attention.SetEnabled(al.Enabled && al.Attention);
+        _folders ??= new PulseNotch.Alerts.FolderWatcher(Alerts);
+        if (previous is null || previous.Alerts.Downloads != al.Downloads || previous.Alerts.Enabled != al.Enabled
+            || !previous.Alerts.WatchFolders.SequenceEqual(al.WatchFolders))
+            _folders.Configure(al.Enabled && al.Downloads, al.Enabled ? al.WatchFolders : Array.Empty<string>());
+
         // Placement and capture
         if (previous is not null && (previous.Notch.Position != n.Position || previous.Notch.Monitor != n.Monitor))
             Notch?.Redock();
@@ -500,6 +520,9 @@ public sealed class AppHost : ApplicationContext
             Phone.Dispose();
             _lan.Dispose();
             Data.Flush();
+            _api?.Dispose();
+            _attention?.Dispose();
+            _folders?.Dispose();
             Reminders.Dispose();
             Stats.Dispose();
             foreach (var t in _tiles.Values.ToList()) t.Close();

@@ -23,6 +23,10 @@ public sealed class HostApi
     public void MediaNext() => Fire(_app.Media.Next());
     public void MediaPrevious() => Fire(_app.Media.Previous());
     public void MediaSeek(double seconds) => Fire(_app.Media.Seek(seconds));
+    public void MediaSelectSession(string id) => _app.Media.SelectSession(id);
+    public void MediaFocusPlayer() => _app.Media.FocusPlayer();
+    /// <summary>Returns the app's new volume 0–1, or -1 when its audio session can't be found.</summary>
+    public double MediaAppVolume(double delta) => _app.Media.NudgeAppVolume(delta) ?? -1;
 
     public bool ToggleMicMute() => _app.Mic.ToggleMute();
 
@@ -60,6 +64,20 @@ public sealed class HostApi
     public string GetData(string key) => _app.Data.Get(key);
     public void SetData(string key, string json) => _app.Data.Set(key, json);
     public void RunProbe(string requestId, string kind, string target) => _app.Probes.Run(requestId, kind, target);
+
+    // ---- system-wide alerts ----
+    public void AlertRun(string id) => _app.Alerts.Run(id);
+    public void AlertDismiss(string id) => _app.Alerts.Dismiss(id);
+    public void AlertClear() => _app.Alerts.Clear();
+    public void AlertTest() => _app.Alerts.Notify("PulseNotch", "This is a test alert", "Agents, scripts and apps will show up like this.", "done", "app");
+    public string ConnectionStatus() => JsonSerializer.Serialize(PulseNotch.Alerts.Hooks.Statuses(), Json.Options);
+    public string ConnectionPreview(string tool, bool connect) => PulseNotch.Alerts.Hooks.Preview(tool, connect);
+    public string ConnectionApply(string tool, bool connect) => PulseNotch.Alerts.Hooks.Apply(tool, connect);
+    public string PickFolder()
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Pick a folder to watch for new files", UseDescriptionForTitle = true };
+        return dlg.ShowDialog() == DialogResult.OK ? dlg.SelectedPath : "";
+    }
     public string ListScreens() => JsonSerializer.Serialize(_app.ListScreens(), Json.Options);
     public void OpenSettings() => _app.ShowSettings();
     public void Quit() => _app.Quit();

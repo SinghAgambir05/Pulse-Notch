@@ -10,6 +10,7 @@ public sealed class AppConfig
     public NotchSection Notch { get; set; } = new();
     public MediaSection Media { get; set; } = new();
     public WidgetsSection Widgets { get; set; } = new();
+    public AlertsSection Alerts { get; set; } = new();
     public MicSection Mic { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
     public ShelfSection Shelf { get; set; } = new();
@@ -83,6 +84,20 @@ public sealed class AppConfig
         public string ProgressStyle { get; set; } = "line";
         /// <summary>Album colours glow behind the open card and along the pill's edge.</summary>
         public bool ArtGlow { get; set; } = true;
+        /// <summary>Scroll the song title across the closed pill (otherwise just art + equaliser).</summary>
+        public bool PillTitle { get; set; }
+    }
+    public sealed class AlertsSection
+    {
+        public bool Enabled { get; set; } = true;
+        /// <summary>Any app flashing its taskbar button becomes "&lt;App&gt; needs you".</summary>
+        public bool Attention { get; set; } = true;
+        public bool Downloads { get; set; } = true;
+        /// <summary>Extra folders (exports, renders): a new file that stops growing raises "Saved in …".</summary>
+        public List<string> WatchFolders { get; set; } = new();
+        /// <summary>Seconds a "done" alert stays out before tucking away.</summary>
+        public int Seconds { get; set; } = 6;
+        public int ApiPort { get; set; } = 47615;
     }
     public sealed class WidgetsSection
     {
@@ -155,6 +170,9 @@ public sealed class AppConfig
         if (Media.ProgressStyle is not ("line" or "bar" or "dots")) Media.ProgressStyle = "line";
         Widgets.Items = Widgets.Items.Where(w => WidgetKinds.Contains(w.Kind) && w.Id != "").GroupBy(w => w.Id).Select(g => g.First()).Take(24).ToList();
         if (Widgets.TempUnit is not ("c" or "f")) Widgets.TempUnit = "c";
+        Alerts.Seconds = Math.Clamp(Alerts.Seconds, 2, 60);
+        Alerts.ApiPort = Math.Clamp(Alerts.ApiPort, 1024, 65535);
+        Alerts.WatchFolders = Alerts.WatchFolders.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8).ToList();
         Widgets.FocusMinutes = Math.Clamp(Widgets.FocusMinutes, 1, 180);
         Widgets.BreakMinutes = Math.Clamp(Widgets.BreakMinutes, 1, 60);
         Shelf.PhoneShareMinutes = Math.Clamp(Shelf.PhoneShareMinutes, 1, 60);

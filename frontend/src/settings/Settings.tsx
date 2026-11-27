@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Config, GameMode, Material, RestingFace, ScreenInfo, TabId, TileModule } from "../bridge/types";
 import { THEMES, themeInfo } from "../lib/island";
 import { WidgetSettings } from "./WidgetSettings";
+import { Connections } from "./Connections";
 import { motionTokens } from "../lib/motion";
 import { useStore } from "../state/store";
 
@@ -109,6 +110,7 @@ const NAV = [
   ["island", "Island"],
   ["appearance", "Appearance"],
   ["widgets", "Widgets"],
+  ["connections", "Connections"],
   ["media", "Media & mic"],
   ["clipboard", "Clipboard"],
   ["shelf", "Shelf"],
@@ -454,6 +456,10 @@ export function Settings() {
             <WidgetSettings draft={draft} state={state} bridge={bridge} patch={patch} />
           </Group>
 
+          <Group id="connections" title="Connections">
+            <Connections draft={draft} state={state} bridge={bridge} patch={patch} />
+          </Group>
+
           <Group id="media" title="Media & mic">
             <Row title="Now playing" hint="Any app that reports to Windows' media controls, browser tabs included.">
               <Switch label="Now playing" checked={draft.media.enabled} onChange={(v) => patch("media", { enabled: v })} />
@@ -473,7 +479,10 @@ export function Settings() {
                 onChange={(v) => patch("media", { progressStyle: v })}
               />
             </Row>
-            <Row title="Album colour glow" hint="The artwork's colours glow behind the open card.">
+            <Row title="Song title on the closed island" hint="Off: just the artwork and a moving equaliser.">
+              <Switch label="Song title on the closed island" checked={draft.media.pillTitle} onChange={(v) => patch("media", { pillTitle: v })} />
+            </Row>
+            <Row title="Album colour glow" hint="The artwork's colours tint the progress bar and glow behind the open card.">
               <Switch label="Album colour glow" checked={draft.media.artGlow} onChange={(v) => patch("media", { artGlow: v })} />
             </Row>
             <div className="py-3">

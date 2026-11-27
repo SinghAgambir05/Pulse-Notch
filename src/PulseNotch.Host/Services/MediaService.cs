@@ -16,8 +16,6 @@ public sealed class MediaService : IDisposable
     private readonly EventHub _hub;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
-    private string? _artworkKey;
-    private string? _artwork;
     private int _refreshQueued;
     public bool Enabled { get; private set; }
 
@@ -92,7 +90,23 @@ public sealed class MediaService : IDisposable
             var apps = _seen.ToList();
             Ui.Post(() => { _hub.State.MediaApps = apps; _hub.Publish("mediaApps", apps); });
         }
+        if (_pinned is not null)
+        {
+            var pin = all.FirstOrDefault(x => x.SourceAppUserModelId == _pinned);
+            if (pin is not null) return pin;
+            _pinned = null; // that app closed its session
+        }
         var cur = _manager.GetCurrentSession();
+        // Prefer whatever is actually playing over Windows' "current" (which can be a paused tab).
+        var curPlaying = false;
+        try { curPlaying = cur?.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; } catch { }
+        if (cur is not null && curPlaying && !_hidden.Contains(AppName(cur.SourceAppUserModelId))) return cur;
+        var playingOther = all.FirstOrDefault(x =>
+        {
+            if (_hidden.Contains(AppName(x.SourceAppUserModelId))) return false;
+            try { return x.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; } catch { return false; }
+        });
+        if (playingOther is not null) return playingOther;
         if (cur is not null && !_hidden.Contains(AppName(cur.SourceAppUserModelId))) return cur;
         var allowed = all.Where(s => !_hidden.Contains(AppName(s.SourceAppUserModelId))).ToList();
         return allowed.FirstOrDefault(s =>
@@ -102,8 +116,15 @@ public sealed class MediaService : IDisposable
         }) ?? allowed.FirstOrDefault();
     }
 
+    private readonly object _attachLock = new();
     private void Attach(GlobalSystemMediaTransportControlsSession? s)
     {
+        lock (_attachLock) AttachLocked(s);
+    }
+
+    private void AttachLocked(GlobalSystemMediaTransportControlsSession? s)
+    {
+        if (ReferenceEquals(s, _session)) return;
         if (_session is not null)
         {
             _session.MediaPropertiesChanged -= OnMediaProps;
@@ -119,8 +140,18 @@ public sealed class MediaService : IDisposable
         }
     }
 
-    private void OnMediaProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => QueueRefresh();
-    private void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => QueueRefresh();
+    // Apps often raise this before the new track's metadata is readable; read again a moment later.
+    private void OnMediaProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e)
+    {
+        QueueRefresh();
+        _ = Task.Delay(450).ContinueWith(_ => QueueRefresh());
+    }
+    private void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e)
+    {
+        QueueRefresh();
+        // Another app may have started playing: Windows' choice of "current" lags, so re-pick.
+        Attach(Pick());
+    }
     private void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e) => QueueRefresh();
 
     // Coalesce bursts of WinRT events (apps fire 3–5 at once on track change).
@@ -134,47 +165,164 @@ public sealed class MediaService : IDisposable
         });
     }
 
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Dictionary<string, (string? Art, string? Accent)> _artCache = new();
+    private NowPlaying? _last;
+
+    /// <summary>
+    /// Reads the session and publishes it. Runs one at a time so a slow read (artwork) can never
+    /// publish an older snapshot after a newer one.
+    /// </summary>
     private async Task RefreshAsync()
     {
-        var s = _session;
-        NowPlaying? np = null;
-        if (s is not null && Enabled)
+        await _gate.WaitAsync();
+        try
         {
-            try
+            var s = _session;
+            NowPlaying? np = null;
+            if (s is not null && Enabled)
             {
-                var props = await s.TryGetMediaPropertiesAsync();
-                var info = s.GetPlaybackInfo();
-                var tl = s.GetTimelineProperties();
-                var key = $"{s.SourceAppUserModelId}|{props?.Title}|{props?.AlbumTitle}|{props?.Artist}";
-                if (key != _artworkKey)
+                try
                 {
-                    _artworkKey = key;
-                    _artwork = props?.Thumbnail is { } thumb ? await ReadArtworkAsync(thumb) : null;
+                    var props = await s.TryGetMediaPropertiesAsync();
+                    var info = s.GetPlaybackInfo();
+                    var tl = s.GetTimelineProperties();
+                    var key = $"{s.SourceAppUserModelId}|{props?.Title}|{props?.AlbumTitle}|{props?.Artist}";
+                    if (!_artCache.TryGetValue(key, out var art))
+                    {
+                        art = props?.Thumbnail is { } thumb ? await ReadArtworkAsync(thumb) : (null, null);
+                        if (art.Art is not null)
+                        {
+                            if (_artCache.Count > 24) _artCache.Clear();
+                            _artCache[key] = art;
+                        }
+                    }
+                    var duration = (tl.EndTime - tl.StartTime).TotalSeconds;
+                    var position = (tl.Position - tl.StartTime).TotalSeconds;
+                    var playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    // Timeline position is a snapshot taken at LastUpdatedTime; the frontend extrapolates.
+                    var updatedAt = tl.LastUpdatedTime.Year > 2000 ? Epoch.Of(tl.LastUpdatedTime) : Epoch.Now;
+                    // Many apps don't refresh the timeline on pause: carry the extrapolated position over so
+                    // the bar doesn't jump back.
+                    if (!playing && _last is { IsPlaying: true } prev && prev.Title == props?.Title && prev.UpdatedAt == updatedAt)
+                    {
+                        position = Math.Min(prev.Duration > 0 ? prev.Duration : double.MaxValue, prev.Position + (Epoch.Now - prev.UpdatedAt) / 1000.0);
+                        updatedAt = Epoch.Now;
+                    }
+                    if (!string.IsNullOrEmpty(props?.Title))
+                    {
+                        np = new NowPlaying(
+                            props!.Title, props.Artist ?? "", props.AlbumTitle ?? "", AppName(s.SourceAppUserModelId), art.Art,
+                            playing, Math.Max(0, position), Math.Max(0, duration), updatedAt,
+                            info.Controls.IsPlaybackPositionEnabled && duration > 0,
+                            info.Controls.IsNextEnabled, info.Controls.IsPreviousEnabled,
+                            art.Accent, s.SourceAppUserModelId);
+                    }
                 }
-                var duration = (tl.EndTime - tl.StartTime).TotalSeconds;
-                var position = (tl.Position - tl.StartTime).TotalSeconds;
-                var playing = info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-                // Timeline position is a snapshot taken at LastUpdatedTime; the frontend extrapolates.
-                var updatedAt = tl.LastUpdatedTime.Year > 2000 ? Epoch.Of(tl.LastUpdatedTime) : Epoch.Now;
-                if (!string.IsNullOrEmpty(props?.Title))
-                {
-                    np = new NowPlaying(
-                        props!.Title, props.Artist ?? "", props.AlbumTitle ?? "", AppName(s.SourceAppUserModelId), _artwork,
-                        playing, Math.Max(0, position), Math.Max(0, duration), updatedAt,
-                        info.Controls.IsPlaybackPositionEnabled && duration > 0,
-                        info.Controls.IsNextEnabled, info.Controls.IsPreviousEnabled);
-                }
+                catch (Exception ex) { Log.Warn($"Media refresh failed: {ex.Message}"); }
             }
-            catch (Exception ex) { Log.Warn($"Media refresh failed: {ex.Message}"); }
+            _last = np;
+            var sessions = await ListSessionsAsync();
+            Ui.Post(() =>
+            {
+                _hub.State.Media = np;
+                _hub.State.MediaSessions = sessions;
+                _hub.Publish("media", np);
+                _hub.Publish("mediaSessions", sessions);
+            });
         }
-        Ui.Post(() =>
-        {
-            _hub.State.Media = np;
-            _hub.Publish("media", np);
-        });
+        finally { _gate.Release(); }
     }
 
-    private static async Task<string?> ReadArtworkAsync(IRandomAccessStreamReference reference)
+    private async Task<List<MediaSessionInfo>> ListSessionsAsync()
+    {
+        var list = new List<MediaSessionInfo>();
+        if (_manager is null) return list;
+        try
+        {
+            foreach (var x in _manager.GetSessions())
+            {
+                if (_hidden.Contains(AppName(x.SourceAppUserModelId))) continue;
+                string title = "";
+                try { title = (await x.TryGetMediaPropertiesAsync())?.Title ?? ""; } catch { }
+                bool playing = false;
+                try { playing = x.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; } catch { }
+                list.Add(new MediaSessionInfo(x.SourceAppUserModelId, AppName(x.SourceAppUserModelId), title, playing));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    // ---- picking a session by hand (when several apps are playing) ----
+    private string? _pinned;
+
+    /// <summary>Show this session until it goes away; null returns to Windows' own choice.</summary>
+    public void SelectSession(string? id)
+    {
+        _pinned = string.IsNullOrEmpty(id) ? null : id;
+        Attach(Pick());
+        QueueRefresh();
+    }
+
+    // ---- the player app itself ----
+    private static string? ProcessNameFor(string app) => app switch
+    {
+        "Spotify" => "Spotify",
+        "Google Chrome" => "chrome",
+        "Microsoft Edge" => "msedge",
+        "Firefox" => "firefox",
+        "Brave" => "brave",
+        "VLC" => "vlc",
+        _ => null,
+    };
+
+    /// <summary>Bring the playing app's window to the front.</summary>
+    public void FocusPlayer()
+    {
+        var name = _last is null ? null : ProcessNameFor(_last.App) ?? _last.App;
+        if (name is null) return;
+        try
+        {
+            var p = System.Diagnostics.Process.GetProcessesByName(name).FirstOrDefault(x => x.MainWindowHandle != IntPtr.Zero);
+            if (p is null) return;
+            if (Native.Win32.IsIconic(p.MainWindowHandle)) Native.Win32.ShowWindow(p.MainWindowHandle, 9); // SW_RESTORE
+            Native.Win32.SetForegroundWindow(p.MainWindowHandle);
+        }
+        catch (Exception ex) { Log.Warn($"Couldn't focus the player: {ex.Message}"); }
+    }
+
+    /// <summary>Change the playing app's own volume (Windows volume mixer) by delta (0–1). Returns the new level.</summary>
+    public double? NudgeAppVolume(double delta)
+    {
+        var name = _last is null ? null : ProcessNameFor(_last.App) ?? _last.App;
+        if (name is null) return null;
+        try
+        {
+            using var en = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+            using var dev = en.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+            var sessions = dev.AudioSessionManager.Sessions;
+            double? level = null;
+            for (var i = 0; i < sessions.Count; i++)
+            {
+                var sc = sessions[i];
+                string proc;
+                try { proc = System.Diagnostics.Process.GetProcessById((int)sc.GetProcessID).ProcessName; } catch { continue; }
+                if (!proc.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+                var v = Math.Clamp(sc.SimpleAudioVolume.Volume + (float)delta, 0f, 1f);
+                sc.SimpleAudioVolume.Volume = v;
+                level = v;
+            }
+            return level;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"App volume change failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static async Task<(string? Art, string? Accent)> ReadArtworkAsync(IRandomAccessStreamReference reference)
     {
         try
         {
@@ -195,13 +343,36 @@ public sealed class MediaService : IDisposable
             }
             using var outMs = new MemoryStream();
             bmp.Save(outMs, ImageFormat.Jpeg);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(outMs.ToArray());
+            return ("data:image/jpeg;base64," + Convert.ToBase64String(outMs.ToArray()), Accent(bmp));
         }
         catch (Exception ex)
         {
             Log.Warn($"Artwork read failed: {ex.Message}");
-            return null;
+            return (null, null);
         }
+    }
+
+    /// <summary>
+    /// The artwork's most vivid colour: sample a 16×16 grid and weight each pixel by saturation and
+    /// brightness, so a muddy average never wins. Falls back to the average for greyscale art.
+    /// </summary>
+    private static string? Accent(Bitmap bmp)
+    {
+        double bestScore = -1, r0 = 0, g0 = 0, b0 = 0, sr = 0, sg = 0, sb = 0;
+        int n = 0;
+        for (var y = 0; y < 16; y++)
+            for (var x = 0; x < 16; x++)
+            {
+                var c = bmp.GetPixel(x * (bmp.Width - 1) / 15, y * (bmp.Height - 1) / 15);
+                sr += c.R; sg += c.G; sb += c.B; n++;
+                var max = Math.Max(c.R, Math.Max(c.G, c.B)) / 255.0;
+                var min = Math.Min(c.R, Math.Min(c.G, c.B)) / 255.0;
+                var sat = max == 0 ? 0 : (max - min) / max;
+                var score = sat * sat * (0.35 + max) * (max > 0.15 ? 1 : 0);
+                if (score > bestScore) { bestScore = score; r0 = c.R; g0 = c.G; b0 = c.B; }
+            }
+        if (bestScore < 0.04) { r0 = sr / n; g0 = sg / n; b0 = sb / n; }
+        return $"#{(int)r0:x2}{(int)g0:x2}{(int)b0:x2}";
     }
 
     private static string AppName(string aumid)

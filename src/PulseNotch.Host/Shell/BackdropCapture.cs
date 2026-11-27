@@ -44,6 +44,12 @@ public sealed class BackdropCapture : IDisposable
     }
 
     private bool _hideAlways;
+    private string? _lastError;
+
+    private const int SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hWnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
     /// <summary>Keep the window out of screenshots and recordings even while live glass is off.</summary>
     public void SetHideAlways(bool hide)
@@ -83,8 +89,22 @@ public sealed class BackdropCapture : IDisposable
             Win32.GetWindowRect(_owner.Handle, out var r);
             if (r.Width <= 0 || r.Height <= 0) return;
             using var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format24bppRgb);
+            // Graphics.CopyFromScreen rejects SourceCopy|CaptureBlt as an invalid enum value, so blit directly.
+            // CAPTUREBLT includes layered windows; our own window is excluded from capture by its display affinity.
             using (var g = Graphics.FromImage(bmp))
-                g.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(r.Width, r.Height), CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+            {
+                var dst = g.GetHdc();
+                var screen = GetDC(IntPtr.Zero);
+                try
+                {
+                    if (!BitBlt(dst, 0, 0, r.Width, r.Height, screen, r.Left, r.Top, SRCCOPY | CAPTUREBLT)) return;
+                }
+                finally
+                {
+                    ReleaseDC(IntPtr.Zero, screen);
+                    g.ReleaseHdc(dst);
+                }
+            }
 
             var (hash, lum) = Fingerprint(bmp);
             if (hash == _lastHash) return;
@@ -96,7 +116,12 @@ public sealed class BackdropCapture : IDisposable
             bmp.Save(ms, Jpeg, p);
             _send("data:image/jpeg;base64," + Convert.ToBase64String(ms.GetBuffer(), 0, (int)ms.Length), lum);
         }
-        catch (Exception ex) { Log.Warn($"Backdrop capture failed: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            // Once per distinct error; this runs several times a second.
+            if (ex.Message != _lastError) Log.Warn($"Backdrop capture failed: {ex.Message}");
+            _lastError = ex.Message;
+        }
     }
 
     /// <summary>Cheap change detector + brightness of the area the island covers (top-centre).</summary>

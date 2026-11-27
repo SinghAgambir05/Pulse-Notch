@@ -808,3 +808,101 @@ test.describe("phase 2", () => {
     expect(errors).toEqual([]);
   });
 });
+
+/* ---------------- Media rebuild + system alerts (Phase 3) ---------------- */
+test.describe("media and alerts", () => {
+  const log = (page: Page) => page.evaluate(() => (window as unknown as { __pulseMock: { log(): string[] } }).__pulseMock.log());
+  const alert = (page: Page, a: Record<string, unknown>) => page.evaluate((x) => (window as unknown as { __pulseMock: { alert(a: unknown): void } }).__pulseMock.alert(x), a);
+
+  test("media card: session picker, app volume on scroll, art opens the player, hover time", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("media-panel")).toBeVisible();
+    // Two apps have media: pick the other one.
+    await page.getByTestId("media-source").click();
+    await page.getByTestId("media-sessions").getByRole("option", { name: /Lo-fi beats/ }).click();
+    await expect(page.getByTestId("media-title").filter({ hasText: "Lo-fi beats to study to" })).toBeVisible();
+    // Scroll over the card: the app's own volume.
+    await page.getByTestId("media-panel").hover();
+    await page.mouse.wheel(0, -120);
+    await expect(page.getByTestId("media-volume")).toContainText("65%");
+    // Clicking the art brings the player forward.
+    await page.getByTestId("media-art").click();
+    expect(await log(page)).toContain("focus-player");
+    // Hovering the bar previews a time.
+    const bar = (await page.getByTestId("scrubber").boundingBox())!;
+    await page.mouse.move(bar.x + bar.width * 0.5, bar.y + bar.height / 2);
+    await expect(page.getByTestId("scrubber")).toContainText(/\d:\d\d/);
+    expect(errors).toEqual([]);
+  });
+
+  test("play/pause flips at once (optimistic) and the pill shows a 4-bar equaliser", async ({ page }) => {
+    await page.goto("/?");
+    await expect(page.getByTestId("pill-eq").locator("i")).toHaveCount(4);
+    await page.getByTestId("notch").hover();
+    const btn = page.getByTestId("media-playpause");
+    await expect(btn).toHaveAttribute("data-playing", "true");
+    await btn.click();
+    await expect(btn).toHaveAttribute("data-playing", "false", { timeout: 150 });
+  });
+
+  test("a done alert slides out, then tucks away", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await waitSettled(page);
+    await alert(page, { source: "Claude Code", title: "Claude Code finished · PulseNotch", body: "All tests pass.", kind: "done", icon: "claude" });
+    const strip = page.getByTestId("agent-alert");
+    await expect(strip).toContainText("Claude Code finished");
+    await expect(strip).toContainText("All tests pass.");
+    await expect(strip).toHaveCount(0, { timeout: 9000 });
+    await expect(page.getByTestId("pill")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("needs-input alert: Open runs its action; progress alert shows percent", async ({ page }) => {
+    await page.goto("/");
+    await waitSettled(page);
+    await alert(page, { id: "ag1", source: "Antigravity", title: "Antigravity needs you", body: "Approve file changes", kind: "needs-input", icon: "antigravity", action: "focus:42" });
+    await page.getByTestId("alert-open").click();
+    expect(await log(page)).toContain("alert-run:ag1");
+    await expect(page.getByTestId("agent-alert")).toHaveCount(0);
+    await alert(page, { id: "r1", source: "Resolve", title: "Rendering", body: "", kind: "progress", icon: "download", progress: 0.42 });
+    await expect(page.getByTestId("alert-progress")).toHaveAttribute("aria-label", "Rendering 42%");
+    await alert(page, { id: "r1", source: "Resolve", title: "Rendering", body: "", kind: "progress", icon: "download", progress: 0.9 });
+    await expect(page.getByTestId("alert-progress")).toHaveAttribute("aria-label", "Rendering 90%");
+  });
+
+  test("bell tab lists activity; Clear empties it", async ({ page }) => {
+    await page.goto("/?notch.lastTab=alerts");
+    await waitSettled(page);
+    await alert(page, { source: "Downloads", title: "Download finished", body: "setup.exe", kind: "done", icon: "download" });
+    await alert(page, { source: "Codex", title: "Codex finished", body: "Done.", kind: "done", icon: "codex" });
+    await page.getByTestId("alert-dismiss").click();
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("activity-item")).toHaveCount(2);
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await expect(page.getByTestId("alerts-unavailable")).toBeVisible(); // back to the Windows notifications notice
+  });
+
+  test("settings: connect Claude Code with a preview first; folders; test alert", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    await page.getByTestId("conn-claude-toggle").click();
+    await expect(page.getByRole("dialog", { name: /Confirm connecting Claude Code/ })).toContainText("add the PulseNotch hooks");
+    await page.getByTestId("conn-claude-confirm").click();
+    await expect(page.getByTestId("conn-claude")).toContainText("Connected");
+    await page.getByTestId("watch-add").click();
+    await expect(page.getByTestId("watch-folders")).toContainText("D:\\Exports");
+    expect(errors).toEqual([]);
+  });
+
+  test("song title on the closed island is opt-in", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("pill-title")).toHaveCount(0);
+    await page.goto("/?view=settings");
+    await page.getByRole("switch", { name: "Song title on the closed island" }).click();
+    const c = await page.evaluate(() => (window as unknown as { __pulseMock: { config(): { media: { pillTitle: boolean } } } }).__pulseMock.config());
+    expect(c.media.pillTitle).toBe(true);
+  });
+});

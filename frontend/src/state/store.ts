@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { getBridge, type Bridge } from "../bridge/bridge";
-import type { AppState, HostEvent, Lyrics, ProbeResult, View } from "../bridge/types";
+import type { Alert, AppState, HostEvent, Lyrics, ProbeResult, View } from "../bridge/types";
 import { applyIslandStyle } from "../lib/island";
 
 export type Hud = { kind: "volume" | "brightness"; seq: number };
@@ -12,13 +12,15 @@ type Snapshot = {
   command: { cmd: "toggle"; seq: number } | null;
   lyrics: Lyrics | null;
   probes: Record<string, ProbeResult>;
+  /** The alert currently sliding out of the island (newest first wins). */
+  liveAlert: Alert | null;
   hostDrag: { state: "enter" | "leave" | "drop"; seq: number } | null;
   hud: Hud | null;
   wallpaper: { src: string | null; playing: boolean } | null;
   backdrop: { src: string; lum: number } | null;
 };
 
-let snapshot: Snapshot = { state: null, bridge: null, hoverInside: null, peek: false, command: null, lyrics: null, probes: {}, hostDrag: null, hud: null, wallpaper: null, backdrop: null };
+let snapshot: Snapshot = { state: null, bridge: null, hoverInside: null, peek: false, command: null, lyrics: null, probes: {}, liveAlert: null, hostDrag: null, hud: null, wallpaper: null, backdrop: null };
 let hudSeq = 0;
 let dragSeq = 0;
 const subs = new Set<() => void>();
@@ -45,6 +47,9 @@ function apply(state: AppState, e: HostEvent): AppState {
     case "startup": return { ...state, startupRegistered: e.payload.registered };
     case "system": return { ...state, system: e.payload };
     case "reminders": return { ...state, reminders: e.payload };
+    case "alerts": return { ...state, alerts: e.payload };
+    case "alert": return state;
+    case "mediaSessions": return { ...state, mediaSessions: e.payload };
     case "mediaApps": return { ...state, mediaApps: e.payload };
     case "volume-changed": return { ...state, levels: { ...state.levels, volume: e.payload.level, muted: e.payload.muted } };
     case "brightness-changed": return { ...state, levels: { ...state.levels, brightness: e.payload.level, brightnessSupported: e.payload.supported } };
@@ -71,6 +76,7 @@ export function startStore(view: View) {
       if (e.type === "peek") return set({ peek: e.payload.on });
       if (e.type === "command") return set({ command: { cmd: e.payload.cmd, seq: ++dragSeq } });
       if (e.type === "lyrics") return set({ lyrics: e.payload });
+      if (e.type === "alert") set({ liveAlert: e.payload });
       if (e.type === "probe") return set({ probes: { ...snapshot.probes, [e.payload.id]: e.payload } });
       if (e.type === "drag") return set({ hostDrag: { state: e.payload.state, seq: ++dragSeq } });
       if (e.type === "wallpaper") return set({ wallpaper: e.payload });
@@ -84,6 +90,11 @@ export function startStore(view: View) {
     set({ bridge, state });
     bridge.post({ type: "ready", view });
   });
+}
+
+/** The island has finished showing an alert. */
+export function clearLiveAlert(id: string) {
+  if (snapshot.liveAlert?.id === id) set({ liveAlert: null });
 }
 
 export function useStore(): Snapshot {
