@@ -447,9 +447,14 @@ test.describe("v2: pop-out tiles", () => {
 
     // Dropping outside leaves the pointer outside, so the card collapses. Reopen and check the card.
     // Hovering the island opens it (or keeps it open); the pointer stays inside while we check the card.
+    // Leave first: a pointer that is already inside never gets a fresh pointerenter, so the island wouldn't open.
     const reopen = async () => {
-      await page.getByTestId("notch").hover();
-      await expect(page.getByTestId("card")).toBeVisible();
+      await expect(async () => {
+        await page.mouse.move(10, 600);
+        await waitSettled(page);
+        await page.getByTestId("notch").hover();
+        await expect(page.getByTestId("card")).toBeVisible({ timeout: 3000 });
+      }).toPass({ timeout: 20000 });
     };
     await reopen();
     await expect(page.getByTestId("tab-clipboard")).toBeVisible();
