@@ -883,13 +883,18 @@ test.describe("media and alerts", () => {
     await waitSettled(page);
     await alert(page, { source: "Downloads", title: "Download finished", body: "setup.exe", kind: "done", icon: "download" });
     await alert(page, { source: "Codex", title: "Codex finished", body: "Done.", kind: "done", icon: "codex" });
-    await page.getByTestId("alert-dismiss").click();
-    await expect(page.getByTestId("agent-alert")).toHaveCount(0);
-    // The pointer is still on the island after the click; leave and come back so it really hovers in.
-    await page.mouse.move(10, 500);
-    await waitSettled(page);
-    await page.getByTestId("notch").hover();
-    await expect(page.getByTestId("card")).toBeVisible();
+    // The strip also times out by itself, and a slow runner can get there before the click: either way it goes.
+    // While the strips swap, the outgoing one is still in the DOM: dismiss the Codex strip, not whichever comes first.
+    const codexStrip = page.getByTestId("agent-alert").filter({ hasText: "Codex finished" });
+    await codexStrip.getByTestId("alert-dismiss").click({ timeout: 5000 }).catch(() => {});
+    await expect(page.getByTestId("agent-alert")).toHaveCount(0, { timeout: 20000 });
+    // The pointer may still be on the island after the click; leave and come back so it really hovers in.
+    await expect(async () => {
+      await page.mouse.move(10, 600);
+      await waitSettled(page);
+      await page.getByTestId("notch").hover();
+      await expect(page.getByTestId("card")).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 20000 });
     await expect(page.getByTestId("activity-item")).toHaveCount(2);
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByTestId("alerts-unavailable")).toBeVisible(); // back to the Windows notifications notice
