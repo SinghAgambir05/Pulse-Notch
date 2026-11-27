@@ -42,13 +42,13 @@ const defaultConfig = (): Config => ({
   version: 1,
   notch: {
     enabled: true, expandOnHover: true, liveGlass: true, openTrigger: "smart", hoverDelayMs: 300,
-    shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", theme: "glass",
+    shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", size: "regular", blur: "light", theme: "glass",
     restingFace: "auto", musicOnPill: true, clockFormat: "system", rememberTab: true, lastTab: "media",
     tabs: [
       { id: "media", visible: true }, { id: "widgets", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
       { id: "alerts", visible: true }, { id: "levels", visible: true },
     ],
-    hideFromCapture: false, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
+    hideFromCapture: false, glassTint: 100, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
   },
   media: { enabled: true, lyrics: false, hiddenApps: [], progressStyle: "line", artGlow: true, pillTitle: false },
   alerts: { enabled: true, attention: true, downloads: true, watchFolders: [], seconds: 6, apiPort: 47615 },

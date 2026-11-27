@@ -29,7 +29,16 @@ public sealed class GameService : IDisposable
         "vlc.exe", "mpc-hc64.exe", "mpc-be64.exe", "mpv.exe", "potplayermini64.exe", "video.ui.exe", "microsoft.media.player.exe",
         "powerpnt.exe", "applicationframehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe",
         "lockapp.exe", "textinputhost.exe", "msedgewebview2.exe", "obs64.exe", "zoom.exe", "teams.exe", "ms-teams.exe",
+        // Music and video players, and desktop apps people fullscreen for reading or work.
+        "spotify.exe", "applemusic.exe", "itunes.exe", "foobar2000.exe", "aimp.exe", "musicbee.exe", "wmplayer.exe",
+        "tidal.exe", "deezer.exe", "amazon music.exe", "youtube music.exe", "wwahost.exe", "netflix.exe", "plex.exe",
+        "kodi.exe", "stremio.exe", "discord.exe", "slack.exe", "claude.exe", "chatgpt.exe", "code.exe", "cursor.exe",
+        "antigravity.exe", "notion.exe", "obsidian.exe", "acrobat.exe", "acrord32.exe", "sumatrapdf.exe", "photos.exe",
+        "winword.exe", "excel.exe", "onenote.exe", "davinci resolve.exe", "resolve.exe",
     };
+
+    /// <summary>True when this exe is the app currently playing media (Spotify, a video player…): never a game.</summary>
+    private readonly Func<string, bool> _isMediaApp;
 
     private readonly EventHub _hub;
     private readonly FullscreenDetector _fullscreen;
@@ -49,8 +58,9 @@ public sealed class GameService : IDisposable
     private bool _etwFailed;
     private readonly bool _isAdmin;
 
-    public GameService(EventHub hub, FullscreenDetector fullscreen, bool isAdmin)
+    public GameService(EventHub hub, FullscreenDetector fullscreen, bool isAdmin, Func<string, bool>? isMediaApp = null)
     {
+        _isMediaApp = isMediaApp ?? (_ => false);
         _hub = hub;
         _fullscreen = fullscreen;
         _isAdmin = isAdmin;
@@ -88,8 +98,9 @@ public sealed class GameService : IDisposable
     private void OnFullscreen(FullscreenDetector.Info? info)
     {
         if (info is null) { EndGame(); return; }
-        bool hasRule = _cfg.Rules.Any(r => r.Process.Equals(info.Exe, StringComparison.OrdinalIgnoreCase));
-        if (!hasRule && NotGames.Contains(info.Exe)) { EndGame(); return; }
+        var rule = _cfg.Rules.FirstOrDefault(r => r.Process.Equals(info.Exe, StringComparison.OrdinalIgnoreCase));
+        // "Not a game" rule, a known non-game, or the app that's playing media: fullscreen video/music isn't a game.
+        if (rule?.Mode == "none" || (rule is null && (NotGames.Contains(info.Exe) || _isMediaApp(info.Exe)))) { EndGame(); return; }
         if (info.Pid == _gamePid) return;
         BeginGame(info.Pid, info.Exe);
     }

@@ -169,6 +169,16 @@ public sealed class MediaService : IDisposable
     private readonly Dictionary<string, (string? Art, string? Accent)> _artCache = new();
     private NowPlaying? _last;
 
+    /// <summary>Is this exe the app whose media session we're showing? (Spotify.exe → AUMID "Spotify.exe".)</summary>
+    public bool IsMediaApp(string exe)
+    {
+        var s = _session;
+        if (s is null || string.IsNullOrEmpty(exe)) return false;
+        var stem = Path.GetFileNameWithoutExtension(exe);
+        try { return s.SourceAppUserModelId.Contains(stem, StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
     /// <summary>
     /// Reads the session and publishes it. Runs one at a time so a slow read (artwork) can never
     /// publish an older snapshot after a newer one.

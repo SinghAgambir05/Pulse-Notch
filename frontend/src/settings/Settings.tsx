@@ -301,6 +301,18 @@ export function Settings() {
                 <Range id={ids.top} min={0} max={48} step={1} value={draft.notch.topOffset} unit="px" onChange={(v) => patch("notch", { topOffset: v }, true)} testId="top-offset" />
               </Row>
             )}
+            <Row title="Size" hint="The closed pill and the open card grow together.">
+              <Segmented
+                label="Size"
+                value={draft.notch.size}
+                options={[
+                  { value: "compact", label: "Compact" },
+                  { value: "regular", label: "Regular" },
+                  { value: "large", label: "Large" },
+                ]}
+                onChange={(v) => patch("notch", { size: v })}
+              />
+            </Row>
             <Row title="Corners" hint="Rounding of the card and the tiles inside it.">
               <Segmented
                 label="Corners"
@@ -441,12 +453,29 @@ export function Settings() {
                 ))}
               </div>
             </div>
+            <Row title="Tint" hint="The dark wash that keeps text readable over bright windows. 0 is no tint." htmlFor="glass-tint">
+              <Range id="glass-tint" min={0} max={100} step={5} value={draft.notch.glassTint} unit="%" onChange={(v) => patch("notch", { glassTint: v }, true)} testId="glass-tint" />
+            </Row>
             <Row
               title="Live glass"
               hint="Shows the real desktop through the island (Glass refracts it, Acrylic blurs it). While on, PulseNotch is left out of screenshots and screen recordings."
             >
               <Switch label="Live glass" checked={draft.notch.liveGlass} onChange={(v) => patch("notch", { liveGlass: v })} testId="live-glass-switch" />
             </Row>
+            {draft.appearanceMaterial === "glass" && (
+              <Row title="Background blur" hint={draft.notch.blur === "off" ? "Perfectly clear glass: the desktop shows through, only bent at the edges." : "Frosts what's behind the open card so text stands out."}>
+                <Segmented
+                  label="Background blur"
+                  value={draft.notch.blur}
+                  options={[
+                    { value: "off", label: "Off" },
+                    { value: "light", label: "Light" },
+                    { value: "strong", label: "Strong" },
+                  ]}
+                  onChange={(v) => patch("notch", { blur: v })}
+                />
+              </Row>
+            )}
             <Row title="Hide from screenshots and recordings" hint="Keeps PulseNotch out of captures. Always on while live glass is showing the desktop.">
               <Switch label="Hide from screenshots and recordings" checked={draft.notch.hideFromCapture} onChange={(v) => patch("notch", { hideFromCapture: v })} testId="hide-capture-switch" />
             </Row>
@@ -606,7 +635,7 @@ export function Settings() {
                         <Segmented
                           label={`Layout for ${r.process}`}
                           value={r.mode}
-                          options={modeOptions}
+                          options={[...modeOptions, { value: "none", label: "Not a game" }]}
                           onChange={(v) => patch("game", { rules: draft.game.rules.map((x, j) => (j === i ? { ...x, mode: v } : x)) })}
                         />
                       </td>

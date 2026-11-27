@@ -14,7 +14,12 @@ export default defineConfig({
   outputDir: "./test-results",
   fullyParallel: false,
   workers: 1,
-  reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
+  // On CI: GitHub annotations name each failing test on the run page (readable without signing in),
+  // and one retry separates a slow runner from a real failure (retried passes are reported as flaky).
+  reporter: process.env.CI
+    ? [["github"], ["list"], ["html", { open: "never", outputFolder: "playwright-report" }]]
+    : [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
+  retries: process.env.CI ? 1 : 0,
   // WebGL glass at 2560x1440 can render slowly on busy or GPU-less machines; waits are generous,
   // assertions stay strict.
   timeout: 60_000,

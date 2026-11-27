@@ -68,7 +68,7 @@ public sealed class AppHost : ApplicationContext
         Phone = new PhoneShareService(Hub, _lan);
         Notifications = new NotificationService(Hub);
         Fullscreen = new FullscreenDetector(OwnWindows);
-        Game = new GameService(Hub, Fullscreen, _isAdmin);
+        Game = new GameService(Hub, Fullscreen, _isAdmin, exe => Media.IsMediaApp(exe));
         Stats = new SystemStatsService(s => { Hub.State.System = s; Hub.Publish("system", s); });
         Lyrics = new LyricsService(Hub);
         Reminders = new ReminderService(Hub);
@@ -313,7 +313,7 @@ public sealed class AppHost : ApplicationContext
         // Placement and capture
         if (previous is not null && (previous.Notch.Position != n.Position || previous.Notch.Monitor != n.Monitor))
             Notch?.Redock();
-        if (previous is not null && previous.Notch.HideFromCapture != n.HideFromCapture)
+        if (previous is not null && (previous.Notch.HideFromCapture != n.HideFromCapture || previous.Notch.Blur != n.Blur))
             Notch?.ApplyLiveGlass();
 
         // Notch visibility

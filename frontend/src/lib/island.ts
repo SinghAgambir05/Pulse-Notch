@@ -25,6 +25,13 @@ export const CORNERS = {
 
 export type Corners = keyof typeof CORNERS;
 
+/** Island sizes: closed pill and open card scale together. Compact is the original size. */
+export const SIZES = {
+  compact: { pillW: 196, pillH: 36, statusW: 260, cardW: 560, cardH: 288, art: 132 },
+  regular: { pillW: 232, pillH: 40, statusW: 290, cardW: 620, cardH: 320, art: 150 },
+  large: { pillW: 264, pillH: 44, statusW: 320, cardW: 680, cardH: 352, art: 168 },
+} as const;
+
 /**
  * Island geometry that depends on settings. In the "notch" shape the island is lifted above the screen
  * by its corner radius, so its top corners sit off-screen and it hangs flush from the top edge.
@@ -44,6 +51,8 @@ export function applyIslandStyle(config: Config) {
   root.dataset.tone = t.tone;
   root.dataset.align = config.notch.position;
   root.dataset.shape = config.notch.shape;
+  root.dataset.blur = config.notch.blur ?? "light";
+  const z = SIZES[config.notch.size] ?? SIZES.regular;
   const set = (k: string, v: string) => root.style.setProperty(k, v);
   set("--notch-top", `${m.top}px`);
   set("--notch-lift", `${m.lift}px`);
@@ -52,6 +61,14 @@ export function applyIslandStyle(config: Config) {
   set("--radius-row", `${m.corners.row}px`);
   set("--radius-art", `${m.corners.art}px`);
   set("--radius-panel", `${m.corners.panel}px`);
+  set("--notch-w-collapsed", `${z.pillW}px`);
+  set("--notch-h-collapsed", `${z.pillH}px`);
+  set("--notch-w-status", `${z.statusW}px`);
+  set("--notch-w-expanded", `${z.cardW}px`);
+  set("--notch-h-expanded", `${z.cardH}px`);
+  set("--media-art", `${z.art}px`);
+  // Glass clarity: blur behind the open card and how strong the tint is. Both 0 = perfectly clear.
+  set("--glass-tint", String((config.notch.glassTint ?? 100) / 100));
 }
 
 /** 12/24-hour clock: "system" follows the Windows time format the host reports. */

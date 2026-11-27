@@ -50,6 +50,10 @@ public sealed class AppConfig
         public int TopOffset { get; set; } = 6;
         /// <summary>"round", "soft" or "square" corners for the card and its tiles.</summary>
         public string Corners { get; set; } = "round";
+        /// <summary>"compact", "regular" or "large": the pill and the open card scale together.</summary>
+        public string Size { get; set; } = "regular";
+        /// <summary>Glass themes: "off" (perfectly clear), "light" or "strong" frosting behind the open card.</summary>
+        public string Blur { get; set; } = "light";
         /// <summary>Theme preset; the frontend maps it to a material and palette.</summary>
         public string Theme { get; set; } = "glass";
         /// <summary>What the closed pill shows: "auto" (music when playing, else time), "time", "date",
@@ -65,6 +69,8 @@ public sealed class AppConfig
         public List<TabEntry> Tabs { get; set; } = DefaultTabs();
         /// <summary>Keep PulseNotch out of screenshots and recordings even when live glass is off.</summary>
         public bool HideFromCapture { get; set; }
+        /// <summary>Strength of the dark tint over the glass, 0–100 %. 0 = no tint.</summary>
+        public int GlassTint { get; set; } = 100;
         public string ToggleHotkey { get; set; } = "Ctrl+Alt+N";
         public string HideHotkey { get; set; } = "Ctrl+Alt+H";
         public string PlayPauseHotkey { get; set; } = "Ctrl+Alt+P";
@@ -138,6 +144,7 @@ public sealed class AppConfig
     public sealed class ClipboardSection { public bool Enabled { get; set; } = true; public int MaxItems { get; set; } = 50; public List<string> ExcludedProcesses { get; set; } = new(); }
     public sealed class ShelfSection { public bool Enabled { get; set; } = true; public int PhoneShareMinutes { get; set; } = 10; }
     public sealed class GameSection { public bool Enabled { get; set; } = true; public string DefaultMode { get; set; } = "full"; public List<GameRule> Rules { get; set; } = new(); }
+    /// <summary>Mode: "full", "slim", "hidden", or "none" (not a game: never show the game strip).</summary>
     public sealed class GameRule { public string Process { get; set; } = ""; public string Mode { get; set; } = "full"; }
     public sealed class HudSection { public bool Enabled { get; set; } = true; public string BrightnessUpHotkey { get; set; } = "Ctrl+Alt+PageUp"; public string BrightnessDownHotkey { get; set; } = "Ctrl+Alt+PageDown"; }
     public sealed class WallpaperSection { public bool Enabled { get; set; } public string Path { get; set; } = ""; }
@@ -157,7 +164,10 @@ public sealed class AppConfig
         if (Notch.Shape is not ("island" or "notch")) Notch.Shape = "island";
         if (Notch.Position is not ("center" or "left" or "right")) Notch.Position = "center";
         Notch.TopOffset = Math.Clamp(Notch.TopOffset, 0, 48);
+        Notch.GlassTint = Math.Clamp(Notch.GlassTint, 0, 100);
         if (Notch.Corners is not ("round" or "soft" or "square")) Notch.Corners = "round";
+        if (Notch.Size is not ("compact" or "regular" or "large")) Notch.Size = "regular";
+        if (Notch.Blur is not ("off" or "light" or "strong")) Notch.Blur = "light";
         if (!Themes.Contains(Notch.Theme)) Notch.Theme = "glass";
         if (Notch.RestingFace is not ("auto" or "time" or "date" or "battery" or "cpu" or "temperature" or "none")) Notch.RestingFace = "auto";
         if (Notch.ClockFormat is not ("system" or "12" or "24")) Notch.ClockFormat = "system";
@@ -177,7 +187,7 @@ public sealed class AppConfig
         Widgets.BreakMinutes = Math.Clamp(Widgets.BreakMinutes, 1, 60);
         Shelf.PhoneShareMinutes = Math.Clamp(Shelf.PhoneShareMinutes, 1, 60);
         if (Game.DefaultMode is not ("full" or "slim" or "hidden")) Game.DefaultMode = "full";
-        foreach (var r in Game.Rules) if (r.Mode is not ("full" or "slim" or "hidden")) r.Mode = Game.DefaultMode;
+        foreach (var r in Game.Rules) if (r.Mode is not ("full" or "slim" or "hidden" or "none")) r.Mode = Game.DefaultMode;
         Game.Rules = Game.Rules.Where(r => !string.IsNullOrWhiteSpace(r.Process)).GroupBy(r => r.Process.ToLowerInvariant()).Select(g => g.First()).ToList();
         Clipboard.ExcludedProcesses = Clipboard.ExcludedProcesses.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (string.IsNullOrWhiteSpace(Mic.Hotkey)) Mic.Hotkey = "Ctrl+Alt+M";

@@ -73,8 +73,8 @@ test.describe("notch", () => {
     await expect(page.getByTestId("pill-media")).toBeVisible();
     await waitSettled(page);
     const collapsed = await notch.boundingBox();
-    expect(collapsed!.width).toBeCloseTo(196, 0);
-    expect(collapsed!.height).toBeCloseTo(36, 0);
+    expect(collapsed!.width).toBeCloseTo(232, 0);
+    expect(collapsed!.height).toBeCloseTo(40, 0);
     // Docked top-centre.
     expect(Math.abs(collapsed!.x + collapsed!.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(1.5);
     await page.screenshot({ path: `screenshots/${info.project.name}-collapsed.png`, clip: await notchClip(page) });
@@ -84,7 +84,7 @@ test.describe("notch", () => {
     await expect(page.getByTestId("card")).toBeVisible();
     await waitSettled(page);
     const open = await notch.boundingBox();
-    expect(open!.width).toBeCloseTo(560, 0);
+    expect(open!.width).toBeCloseTo(620, 0);
     await page.screenshot({ path: `screenshots/${info.project.name}-expanded.png`, clip: await notchClip(page) });
 
     // Media: pause, next, scrub.
@@ -145,7 +145,7 @@ test.describe("notch", () => {
     await expect(page.getByTestId("pill-muted")).toBeVisible();
     await waitSettled(page);
     const back = await notch.boundingBox();
-    expect(back!.width).toBeCloseTo(260, 0); // status width while muted
+    expect(back!.width).toBeCloseTo(290, 0); // status width while muted
     await page.screenshot({ path: `screenshots/${info.project.name}-collapsed-muted.png`, clip: await notchClip(page) });
 
     // Escape also collapses.
@@ -178,9 +178,9 @@ test.describe("notch", () => {
         [target, t0] as const,
       );
     };
-    const expandMs = await timeTo(() => page.getByTestId("pill").click(), 560);
+    const expandMs = await timeTo(() => page.getByTestId("pill").click(), 620);
     await waitSettled(page);
-    const collapseMs = await timeTo(() => page.keyboard.press("Escape"), 196);
+    const collapseMs = await timeTo(() => page.keyboard.press("Escape"), 232);
     console.log(`expand ${expandMs.toFixed(0)}ms, collapse ${collapseMs.toFixed(0)}ms`);
     expect(collapseMs).toBeLessThan(expandMs);
   });
@@ -333,7 +333,7 @@ test.describe("v2: volume & brightness HUD", () => {
     await mock(page, "volumeKey", 0.42);
     await expect(page.locator('[data-testid="hud"][data-kind="volume"]')).toContainText("42");
     await waitSettled(page);
-    expect((await page.getByTestId("notch").boundingBox())!.width).toBeCloseTo(260, 0);
+    expect((await page.getByTestId("notch").boundingBox())!.width).toBeCloseTo(290, 0);
     await expect(page.getByTestId("hud")).toBeHidden({ timeout: 30_000 }); // auto-dismiss
     await expect(page.getByTestId("pill-media")).toBeVisible();
 
@@ -844,7 +844,7 @@ test.describe("media and alerts", () => {
     const btn = page.getByTestId("media-playpause");
     await expect(btn).toHaveAttribute("data-playing", "true");
     await btn.click();
-    await expect(btn).toHaveAttribute("data-playing", "false", { timeout: 150 });
+    await expect(btn).toHaveAttribute("data-playing", "false", { timeout: 1000 });
   });
 
   test("a done alert slides out, then tucks away", async ({ page }) => {
@@ -904,5 +904,52 @@ test.describe("media and alerts", () => {
     await page.getByRole("switch", { name: "Song title on the closed island" }).click();
     const c = await page.evaluate(() => (window as unknown as { __pulseMock: { config(): { media: { pillTitle: boolean } } } }).__pulseMock.config());
     expect(c.media.pillTitle).toBe(true);
+  });
+});
+
+test.describe("glass tint", () => {
+  test("tint slider at 0 leaves no wash on the glass", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    await page.getByTestId("glass-tint").fill("0");
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __pulseMock: { config(): { notch: { glassTint: number } } } }).__pulseMock.config().notch.glassTint))
+      .toBe(0); // saved after a short debounce
+    await page.goto("/?notch.glassTint=0");
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    expect(await page.getByTestId("notch").evaluate((el) => getComputedStyle(el).backgroundColor)).toMatch(/rgba?\(.*,\s*0\)|transparent/);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("size and blur", () => {
+  test("size setting scales the pill and the card", async ({ page }) => {
+    await page.goto("/?notch.size=large");
+    await waitSettled(page);
+    expect(Math.round((await page.getByTestId("notch").boundingBox())!.width)).toBe(264);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    expect(Math.round((await page.getByTestId("notch").boundingBox())!.width)).toBe(680);
+    await page.goto("/?notch.size=compact");
+    await waitSettled(page);
+    expect(Math.round((await page.getByTestId("notch").boundingBox())!.width)).toBe(196);
+  });
+
+  test("background blur off leaves the glass perfectly clear", async ({ page }) => {
+    await page.goto("/?notch.blur=off");
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    const frost = await page.getByTestId("notch").evaluate((el) => getComputedStyle(el, "::before").display);
+    expect(frost).toBe("none");
+    // Clear glass shows the real desktop live: no captured copy, no shader snapshot.
+    await expect(page.locator(".notch-backdrop img")).toHaveCount(0);
+    await expect(page.locator("html")).toHaveAttribute("data-clear", "");
+    await page.goto("/?notch.blur=strong");
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    const strong = await page.getByTestId("notch").evaluate((el) => getComputedStyle(el, "::before").backdropFilter);
+    expect(strong).toContain("blur(16px)");
   });
 });

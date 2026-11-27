@@ -290,14 +290,19 @@ export function Notch() {
   // Appearance: the host sets <html data-material> before first paint; config changes switch live.
   // LiquidGL (WebGL/WebGPU) only exists while Glass is selected.
   const material: Material = state?.config.appearanceMaterial ?? ((document.documentElement.dataset.material as Material) || "glass");
+  // Clear glass (blur off): the window is transparent, so the real desktop shows through live, with no
+  // captured copy and no shader snapshot to lag behind it.
+  const clear = material === "glass" && state?.config.notch.blur === "off";
   useEffect(() => {
     if (!state) return;
     document.documentElement.dataset.material = material;
-    if (material === "glass") {
+    if (clear) document.documentElement.dataset.clear = "";
+    else delete document.documentElement.dataset.clear;
+    if (material === "glass" && !clear) {
       initGlass({ target: ".notch-pill", snapshot: ".notch-backdrop", dynamic: [".notch-ambient"] });
       if (backdropRef.current?.querySelector("img")?.complete) void recapture(); // snapshot the desktop we already have
     } else destroyGlass();
-  }, [!!state, material]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!!state, material, clear]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Adaptive dye: brighter desktop behind the island → stronger dark tint, so white ink stays legible.
   useEffect(() => {
@@ -540,7 +545,7 @@ export function Notch() {
     <>
       {/* The real desktop behind the island (host capture) + artwork glow. liquidGL's snapshot source. */}
       <div className="notch-backdrop" ref={backdropRef} aria-hidden data-testid="notch-backdrop" data-has-image={!!backdrop && state.config.notch.liveGlass}>
-        {backdrop && state.config.notch.liveGlass && <img src={backdrop.src} alt="" decoding="async" onLoad={() => void recapture()} />}
+        {backdrop && state.config.notch.liveGlass && !clear && <img src={backdrop.src} alt="" decoding="async" onLoad={() => void recapture()} />}
         <div className="notch-ambient" data-on={ambient ? "true" : "false"} style={{ backgroundImage: ambient ? `url("${state.media!.artwork}")` : undefined }} onTransitionEnd={() => wakeGlass(200)} />
       </div>
 

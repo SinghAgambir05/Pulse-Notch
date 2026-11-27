@@ -24,8 +24,8 @@ namespace PulseNotch.Shell;
 /// </summary>
 public sealed class NotchWindow : Form
 {
-    private const int LogicalWidth = 640;   // DIPs: expanded card (560) + shadow room
-    private const int LogicalHeight = 400;  // DIPs: expanded card (288) + top offset + shadow room
+    private const int LogicalWidth = 780;   // DIPs: largest card (680) + shadow room
+    private const int LogicalHeight = 480;  // DIPs: largest card (352) + top offset (48) + shadow room
     private const int HitSlop = 4;          // px tolerance around the reported bounds
 
     private readonly AppHost _app;
@@ -409,7 +409,9 @@ public sealed class NotchWindow : Form
     public void ApplyLiveGlass()
     {
         _backdrop?.SetHideAlways(_app.Config.Notch.HideFromCapture);
-        _backdrop?.SetEnabled(_app.Config.Notch.LiveGlass && _app.Config.AppearanceMaterial != "solid");
+        // Clear glass (blur off) needs no capture: the transparent window already shows the live desktop.
+        var clear = _app.Config.AppearanceMaterial == "glass" && _app.Config.Notch.Blur == "off";
+        _backdrop?.SetEnabled(_app.Config.Notch.LiveGlass && _app.Config.AppearanceMaterial != "solid" && !clear);
     }
 
     /// <summary>Open/close shortcut: the page owns the open state, so ask it to flip.</summary>

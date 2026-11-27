@@ -98,7 +98,7 @@ export interface NotificationsState {
   items: MirroredNotification[];
 }
 
-export type GameMode = "full" | "slim" | "hidden";
+export type GameMode = "full" | "slim" | "hidden" | "none";
 export interface GameState {
   active: boolean;
   app: string;
@@ -153,6 +153,8 @@ export interface Config {
     monitor: string;
     topOffset: number;
     corners: "round" | "soft" | "square";
+    size: "compact" | "regular" | "large";
+    blur: "off" | "light" | "strong";
     theme: Theme;
     restingFace: RestingFace;
     musicOnPill: boolean;
@@ -161,6 +163,7 @@ export interface Config {
     lastTab: TabId;
     tabs: TabEntry[];
     hideFromCapture: boolean;
+    glassTint: number;
     toggleHotkey: string;
     hideHotkey: string;
     playPauseHotkey: string;

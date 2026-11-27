@@ -28,7 +28,7 @@ public sealed class BackdropCapture : IDisposable
     private readonly Func<bool> _fast;
     private readonly Func<bool> _paused;
     private readonly Action<string, double> _send;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 350 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 150 }; // fast while the card is open or hovered
     private static readonly ImageCodecInfo Jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
     private ulong _lastHash;
     private long _lastSlow;
