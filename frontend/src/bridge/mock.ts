@@ -42,7 +42,7 @@ const defaultConfig = (): Config => ({
   version: 1,
   notch: {
     enabled: true, expandOnHover: true, liveGlass: true, openTrigger: "smart", hoverDelayMs: 300,
-    shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", size: "regular", blur: "light", theme: "glass",
+    shape: "island", position: "center", monitor: "", topOffset: 6, corners: "round", size: "regular", blur: "light", glassEngine: "native", theme: "glass",
     restingFace: "auto", musicOnPill: true, clockFormat: "system", rememberTab: true, lastTab: "media",
     tabs: [
       { id: "media", visible: true }, { id: "widgets", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
@@ -92,6 +92,7 @@ export function createMockBridge(): Bridge {
   const now = () => Date.now();
   let trackIdx = 0;
   const params = new URLSearchParams(location.search);
+  const posts: unknown[] = []; // messages the page sent to the host (tests read them)
 
   const state: AppState = {
     media: { ...tracks[0], isPlaying: true, position: 61, updatedAt: now() },
@@ -122,6 +123,7 @@ export function createMockBridge(): Bridge {
     reminders: [],
     alerts: [],
     alertApiPort: 47615,
+    nativeGlass: params.get("nativeGlass") === "1",
     mediaSessions: [
       { id: "Spotify.exe", app: "Spotify", title: "Night Ferry", playing: true },
       { id: "Chrome", app: "Google Chrome", title: "Lo-fi beats to study to", playing: false },
@@ -474,6 +476,9 @@ export function createMockBridge(): Bridge {
     config() {
       return JSON.parse(JSON.stringify(state.config));
     },
+    posts() {
+      return JSON.parse(JSON.stringify(posts));
+    },
     peek(on: boolean) {
       emit({ type: "peek", payload: { on } });
     },
@@ -518,7 +523,10 @@ export function createMockBridge(): Bridge {
   return {
     native,
     mocked: true,
-    post: () => {},
+    post: (m: unknown) => {
+      posts.push(m);
+      if (posts.length > 200) posts.shift();
+    },
     postFiles(files) {
       files.forEach((f) => controls.addShelfFile(f.name, f.size));
       return true;

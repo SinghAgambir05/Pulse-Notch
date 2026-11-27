@@ -879,7 +879,12 @@ test.describe("media and alerts", () => {
     await alert(page, { source: "Downloads", title: "Download finished", body: "setup.exe", kind: "done", icon: "download" });
     await alert(page, { source: "Codex", title: "Codex finished", body: "Done.", kind: "done", icon: "codex" });
     await page.getByTestId("alert-dismiss").click();
+    await expect(page.getByTestId("agent-alert")).toHaveCount(0);
+    // The pointer is still on the island after the click; leave and come back so it really hovers in.
+    await page.mouse.move(10, 500);
+    await waitSettled(page);
     await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
     await expect(page.getByTestId("activity-item")).toHaveCount(2);
     await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.getByTestId("alerts-unavailable")).toBeVisible(); // back to the Windows notifications notice
@@ -951,5 +956,42 @@ test.describe("size and blur", () => {
     await expect(page.getByTestId("card")).toBeVisible();
     const strong = await page.getByTestId("notch").evaluate((el) => getComputedStyle(el, "::before").backdropFilter);
     expect(strong).toContain("blur(16px)");
+  });
+});
+
+test.describe("native glass", () => {
+  test("with the Windows backdrop the page runs no capture or shader and reports the island's shape", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?nativeGlass=1");
+    await waitSettled(page);
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-native", "");
+    await expect(html).toHaveAttribute("data-clear", "");
+    await expect(page.locator(".notch-backdrop img")).toHaveCount(0);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await waitSettled(page);
+    const last = await page.evaluate(() => {
+      const posts = (window as unknown as { __pulseMock: { posts(): { type: string; w: number; r?: number; o?: number }[] } }).__pulseMock.posts();
+      return posts.filter((p) => p.type === "bounds").at(-1)!;
+    });
+    expect(Math.round(last.w)).toBe(620);
+    expect(last.r).toBeGreaterThan(10);
+    expect(last.o).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("without the Windows backdrop the captured glass stays", async ({ page }) => {
+    await page.goto("/");
+    await waitSettled(page);
+    await expect(page.locator("html")).not.toHaveAttribute("data-native", "");
+    await expect(page.locator(".notch-backdrop img")).toHaveCount(1);
+  });
+
+  test("the switch shows only when Windows offers the backdrop", async ({ page }) => {
+    await page.goto("/?view=settings&nativeGlass=1");
+    await expect(page.getByTestId("native-glass-switch")).toBeVisible();
+    await page.goto("/?view=settings");
+    await expect(page.getByTestId("native-glass-switch")).toHaveCount(0);
   });
 });

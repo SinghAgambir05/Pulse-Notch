@@ -66,6 +66,8 @@ public sealed class AppState
     public List<MediaSessionInfo> MediaSessions { get; set; } = new();
     public List<PulseNotch.Alerts.Alert> Alerts { get; set; } = new();
     public int AlertApiPort { get; set; }
+    /// <summary>The notch window got the Windows compositor backdrop (live native blur).</summary>
+    public bool NativeGlass { get; set; }
 }
 
 /// <summary>Live readings for the pill's resting face. Null = not available on this PC.</summary>

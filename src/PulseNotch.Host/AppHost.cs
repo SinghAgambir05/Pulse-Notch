@@ -313,7 +313,7 @@ public sealed class AppHost : ApplicationContext
         // Placement and capture
         if (previous is not null && (previous.Notch.Position != n.Position || previous.Notch.Monitor != n.Monitor))
             Notch?.Redock();
-        if (previous is not null && (previous.Notch.HideFromCapture != n.HideFromCapture || previous.Notch.Blur != n.Blur))
+        if (previous is not null && (previous.Notch.HideFromCapture != n.HideFromCapture || previous.Notch.Blur != n.Blur || previous.Notch.GlassEngine != n.GlassEngine))
             Notch?.ApplyLiveGlass();
 
         // Notch visibility

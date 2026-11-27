@@ -78,6 +78,8 @@ public sealed class AppConfig
         public static List<TabEntry> DefaultTabs() => TabIds.Select(id => new TabEntry { Id = id, Visible = true }).ToList();
         /// <summary>Capture the desktop behind the island so Glass/Acrylic show it. Hides PulseNotch from screen capture.</summary>
         public bool LiveGlass { get; set; } = true;
+        /// <summary>"native" = Windows' compositor blurs the desktop behind the island live; "captured" = the older screenshot + shader glass.</summary>
+        public string GlassEngine { get; set; } = "native";
     }
     public sealed class MediaSection
     {
@@ -168,6 +170,7 @@ public sealed class AppConfig
         if (Notch.Corners is not ("round" or "soft" or "square")) Notch.Corners = "round";
         if (Notch.Size is not ("compact" or "regular" or "large")) Notch.Size = "regular";
         if (Notch.Blur is not ("off" or "light" or "strong")) Notch.Blur = "light";
+        if (Notch.GlassEngine is not ("native" or "captured")) Notch.GlassEngine = "native";
         if (!Themes.Contains(Notch.Theme)) Notch.Theme = "glass";
         if (Notch.RestingFace is not ("auto" or "time" or "date" or "battery" or "cpu" or "temperature" or "none")) Notch.RestingFace = "auto";
         if (Notch.ClockFormat is not ("system" or "12" or "24")) Notch.ClockFormat = "system";

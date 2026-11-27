@@ -292,17 +292,22 @@ export function Notch() {
   const material: Material = state?.config.appearanceMaterial ?? ((document.documentElement.dataset.material as Material) || "glass");
   // Clear glass (blur off): the window is transparent, so the real desktop shows through live, with no
   // captured copy and no shader snapshot to lag behind it.
-  const clear = material === "glass" && state?.config.notch.blur === "off";
+  // Native glass: Windows' compositor blurs the live desktop behind the island (host side), so the page
+  // draws the same see-through shell as clear glass and runs no capture or shader.
+  const native = !!state?.nativeGlass && state.config.notch.glassEngine === "native" && state.config.notch.liveGlass && material !== "solid";
+  const clear = (material === "glass" && state?.config.notch.blur === "off") || native;
   useEffect(() => {
     if (!state) return;
     document.documentElement.dataset.material = material;
     if (clear) document.documentElement.dataset.clear = "";
     else delete document.documentElement.dataset.clear;
+    if (native) document.documentElement.dataset.native = "";
+    else delete document.documentElement.dataset.native;
     if (material === "glass" && !clear) {
       initGlass({ target: ".notch-pill", snapshot: ".notch-backdrop", dynamic: [".notch-ambient"] });
       if (backdropRef.current?.querySelector("img")?.complete) void recapture(); // snapshot the desktop we already have
     } else destroyGlass();
-  }, [!!state, material, clear]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!!state, material, clear, native]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Adaptive dye: brighter desktop behind the island → stronger dark tint, so white ink stays legible.
   useEffect(() => {
@@ -504,7 +509,10 @@ export function Notch() {
       const el = shellRef.current;
       if (!el) return bridge.post({ type: "bounds", x: 0, y: 0, w: 0, h: 0, dpr: devicePixelRatio });
       const r = el.getBoundingClientRect();
-      bridge.post({ type: "bounds", x: r.left, y: r.top, w: r.width, h: r.height, dpr: devicePixelRatio });
+      // Corner radius and opacity let the host's native blur follow the island's exact shape and fade.
+      const cs = getComputedStyle(el);
+      const radius = parseFloat(cs.borderBottomLeftRadius) || 0;
+      bridge.post({ type: "bounds", x: r.left, y: r.top, w: r.width, h: r.height, r: radius, o: parseFloat(cs.opacity) || 0, dpr: devicePixelRatio });
     });
   }, [bridge]);
   useLayoutEffect(() => {

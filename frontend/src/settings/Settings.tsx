@@ -462,6 +462,23 @@ export function Settings() {
             >
               <Switch label="Live glass" checked={draft.notch.liveGlass} onChange={(v) => patch("notch", { liveGlass: v })} testId="live-glass-switch" />
             </Row>
+            {state.nativeGlass && draft.appearanceMaterial !== "solid" && (
+              <Row
+                title="Windows live blur"
+                hint={
+                  draft.notch.glassEngine === "native"
+                    ? "Windows blurs whatever is behind the island in real time, like its own glass. Nothing is captured."
+                    : "Uses the older captured glass, which bends the desktop but redraws it a few times a second."
+                }
+              >
+                <Switch
+                  label="Windows live blur"
+                  checked={draft.notch.glassEngine === "native"}
+                  onChange={(v) => patch("notch", { glassEngine: v ? "native" : "captured" })}
+                  testId="native-glass-switch"
+                />
+              </Row>
+            )}
             {draft.appearanceMaterial === "glass" && (
               <Row title="Background blur" hint={draft.notch.blur === "off" ? "Perfectly clear glass: the desktop shows through, only bent at the edges." : "Frosts what's behind the open card so text stands out."}>
                 <Segmented

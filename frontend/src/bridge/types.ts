@@ -155,6 +155,7 @@ export interface Config {
     corners: "round" | "soft" | "square";
     size: "compact" | "regular" | "large";
     blur: "off" | "light" | "strong";
+    glassEngine: "native" | "captured";
     theme: Theme;
     restingFace: RestingFace;
     musicOnPill: boolean;
@@ -211,6 +212,7 @@ export interface AppState {
   reminders: Reminder[];
   alerts: Alert[];
   alertApiPort: number;
+  nativeGlass: boolean;
   mediaSessions: MediaSessionInfo[];
   mediaApps: string[];
   system: SystemStats;
@@ -317,7 +319,7 @@ export interface NativeApi {
 
 // Messages the web layer posts with chrome.webview.postMessage.
 export type WebMessage =
-  | { type: "bounds"; x: number; y: number; w: number; h: number; dpr: number }
+  | { type: "bounds"; x: number; y: number; w: number; h: number; r?: number; o?: number; dpr: number }
   | { type: "shelfAdd" } // carries File objects via postMessageWithAdditionalObjects
   | { type: "ready"; view: View };
 

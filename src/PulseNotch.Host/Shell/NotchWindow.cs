@@ -34,6 +34,7 @@ public sealed class NotchWindow : Form
     private CoreWebView2Controller? _controller;
     private CoreWebView2CompositionController? _comp;
     private DComp? _dcomp;
+    private NativeGlass? _glass;
     private CoreWebView2? _view;
     private IntPtr _cursor;
     private bool _trackingLeave;
@@ -110,8 +111,22 @@ public sealed class NotchWindow : Form
         {
             _comp = await _env.CreateCoreWebView2CompositionControllerAsync(Handle);
             _controller = _comp;
-            _dcomp = new DComp(Handle);
-            _comp.RootVisualTarget = _dcomp.RootVisual;
+            // Native glass (Windows compositor blur) when this PC supports it; plain DirectComposition otherwise.
+            try
+            {
+                _glass = new NativeGlass(Handle);
+                _comp.RootVisualTarget = _glass.WebTarget;
+                Log.Info("Native glass ready (Windows compositor backdrop)");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Native glass unavailable, using captured glass: {ex.Message}");
+                _glass?.Dispose();
+                _glass = null;
+                _dcomp = new DComp(Handle);
+                _comp.RootVisualTarget = _dcomp.RootVisual;
+            }
+            _app.Hub.State.NativeGlass = _glass is not null;
             _comp.CursorChanged += (_, _) => _cursor = SystemCursor(_comp.SystemCursorId);
             _cursor = SystemCursor(_comp.SystemCursorId);
         }
@@ -262,6 +277,14 @@ public sealed class NotchWindow : Form
                     (int)Math.Ceiling(msg.GetProperty("w").GetDouble() * dpr),
                     (int)Math.Ceiling(msg.GetProperty("h").GetDouble() * dpr));
                 if (!_composition) ApplyRegion(_bounds);
+                if (_glass is not null)
+                {
+                    var rad = msg.TryGetProperty("r", out var rv) ? rv.GetDouble() * dpr : 0;
+                    var op = msg.TryGetProperty("o", out var ov) ? ov.GetDouble() : 1;
+                    _glass.SetShape(new RectangleF(
+                        (float)(msg.GetProperty("x").GetDouble() * dpr), (float)(msg.GetProperty("y").GetDouble() * dpr),
+                        (float)(msg.GetProperty("w").GetDouble() * dpr), (float)(msg.GetProperty("h").GetDouble() * dpr)), (float)rad, (float)op);
+                }
                 PollHover();
                 break;
             case "shelfAdd":
@@ -410,9 +433,18 @@ public sealed class NotchWindow : Form
     {
         _backdrop?.SetHideAlways(_app.Config.Notch.HideFromCapture);
         // Clear glass (blur off) needs no capture: the transparent window already shows the live desktop.
-        var clear = _app.Config.AppearanceMaterial == "glass" && _app.Config.Notch.Blur == "off";
-        _backdrop?.SetEnabled(_app.Config.Notch.LiveGlass && _app.Config.AppearanceMaterial != "solid" && !clear);
+        var n = _app.Config.Notch;
+        var material = _app.Config.AppearanceMaterial;
+        var clear = material == "glass" && n.Blur == "off";
+        // Native glass: Windows draws the blur live behind the island, so nothing needs capturing.
+        var native = UsesNativeGlass;
+        _glass?.SetEnabled(native && !clear, material == "acrylic" || n.Blur == "strong" ? 1f : 0.62f);
+        _backdrop?.SetEnabled(n.LiveGlass && material != "solid" && !clear && !native);
     }
+
+    /// <summary>True when the Windows compositor draws the glass blur (supported, chosen in Settings, and a see-through material).</summary>
+    public bool UsesNativeGlass => _glass is not null && _app.Config.Notch.GlassEngine == "native"
+        && _app.Config.Notch.LiveGlass && _app.Config.AppearanceMaterial != "solid";
 
     /// <summary>Open/close shortcut: the page owns the open state, so ask it to flip.</summary>
     public void ToggleOpen()
@@ -481,6 +513,7 @@ public sealed class NotchWindow : Form
         _backdrop?.Dispose();
         _controller?.Close();
         _dcomp?.Dispose();
+        _glass?.Dispose();
         base.OnFormClosed(e);
     }
 }
