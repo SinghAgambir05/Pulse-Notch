@@ -99,6 +99,13 @@ function program(gl: Gl, frag: string) {
   return p;
 }
 
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|basic render|software/i;
+function isSoftwareGl(gl: WebGL2RenderingContext) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  return SOFTWARE.test(name);
+}
+
 export function RainRipples({ amount = 50, intensity = 1 }: { amount?: number; intensity?: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const settings = useRef({ amount, intensity });
@@ -111,6 +118,14 @@ export function RainRipples({ amount = 50, intensity = 1 }: { amount?: number; i
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: true, antialias: false });
     if (!gl || !gl.getExtension("EXT_color_buffer_float")) return; // no float targets: no rain, nothing breaks
+    // A software renderer (no GPU, a remote desktop, CI) would run this simulation on the CPU at 60 fps
+    // and make the whole island sluggish, so the rain stays off there.
+    if (isSoftwareGl(gl) && !new URLSearchParams(location.search).has("rainOnSoftware")) {
+      canvas.dataset.state = "software";
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      return;
+    }
+    canvas.dataset.state = "running";
 
     let update: WebGLProgram, drop: WebGLProgram, render: WebGLProgram;
     try {

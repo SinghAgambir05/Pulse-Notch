@@ -115,7 +115,13 @@ public sealed class LanServer : IDisposable
         try
         {
             if (client.Client.RemoteEndPoint is not IPEndPoint rep || !IsPrivate(rep.Address) || !SameSubnet(rep.Address)) return;
-            var head = await ReadHeaderAsync(stream, ct);
+            // A device that connects and then sends nothing would hold the connection open forever.
+            string head;
+            using (var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                headerTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                head = await ReadHeaderAsync(stream, headerTimeout.Token);
+            }
             var lines = head.Split("\r\n");
             var first = lines[0].Split(' ');
             if (first.Length < 2) return;

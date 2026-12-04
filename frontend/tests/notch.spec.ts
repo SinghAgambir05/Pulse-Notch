@@ -1024,12 +1024,13 @@ test.describe("cpu temperature", () => {
 test.describe("raindrops", () => {
   test("rain ripples run while the card is open and stop when it closes", async ({ page }) => {
     const errors = trackErrors(page);
-    await page.goto("/");
+    await page.goto("/?rainOnSoftware");
     await waitSettled(page);
     await expect(page.getByTestId("rain")).toHaveCount(0);
     await page.getByTestId("notch").hover();
     await expect(page.getByTestId("card")).toBeVisible();
     await expect(page.getByTestId("rain")).toHaveCount(1);
+    await expect(page.getByTestId("rain")).toHaveAttribute("data-state", "running");
     await page.mouse.move(10, 600);
     await expect(page.getByTestId("card")).toHaveCount(0);
     await expect(page.getByTestId("rain")).toHaveCount(0);

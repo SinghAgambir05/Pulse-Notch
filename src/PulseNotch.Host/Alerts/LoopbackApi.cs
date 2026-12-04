@@ -55,18 +55,6 @@ public sealed class LoopbackApi : IDisposable
         Log.Info($"Alert API on 127.0.0.1:{Current.Port}");
     }
 
-    private static string? ExistingToken()
-    {
-        try
-        {
-            if (!File.Exists(InfoPath)) return null;
-            using var d = JsonDocument.Parse(File.ReadAllText(InfoPath));
-            var t = d.RootElement.GetProperty("token").GetString();
-            return t is { Length: >= 16 } ? t : null;
-        }
-        catch { return null; }
-    }
-
     private async Task AcceptLoop(TcpListener l, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
