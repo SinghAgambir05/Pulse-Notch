@@ -14,6 +14,8 @@ internal static class Program
         if (args.Contains("--selftest")) return SelfTest.Run();
         // Alerts from scripts and agent hooks: post to the running app and exit (no UI, no single-instance lock).
         if (args.Length > 0 && args[0] is "notify" or "hook") return PulseNotch.Alerts.Cli.Run(args);
+        // Elevated helper for Settings › Start with Windows: creates or removes the sign-in task.
+        if (args.Length > 0 && args[0] == "startup") return StartupRegistration.RunCli(args);
 
         using var mutex = new Mutex(initiallyOwned: true, MutexName, out var isFirst);
         if (!isFirst && args.Contains("--after-restart"))
@@ -81,8 +83,7 @@ internal static class Program
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    "https://developer.microsoft.com/microsoft-edge/webview2/#download") { UseShellExecute = true });
+                Native.ShellLaunch.AsUser("https://developer.microsoft.com/microsoft-edge/webview2/#download");
             }
             catch (Exception ex) { Log.Error("Couldn't open the WebView2 download page", ex); }
         }

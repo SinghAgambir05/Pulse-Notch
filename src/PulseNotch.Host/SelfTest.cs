@@ -26,11 +26,13 @@ internal static class SelfTest
         var webResources = typeof(SelfTest).Assembly.GetManifestResourceNames().Count(n => n.StartsWith("web/") || n.StartsWith("web\\"));
         Check("embedded frontend (index.html + assets)", () => webResources >= 3 && typeof(SelfTest).Assembly.GetManifestResourceNames().Any(n => n.Replace('\\', '/') == "web/index.html"), $"{webResources} resources");
 
-        // 2. Start with Windows adds and removes HKCU\...\Run\PulseNotch.
+        // 2. Start with Windows: elevated, a sign-in task (no Run key); otherwise the Run key.
         var wasOn = StartupRegistration.IsRegistered();
-        Check("startup: add Run key", () => StartupRegistration.Set(true) && ReadRun() == $"\"{StartupRegistration.ExePath}\"");
-        Check("startup: remove Run key", () => !StartupRegistration.Set(false) && ReadRun() is null);
-        StartupRegistration.Set(wasOn);
+        Check("startup: register", () => StartupRegistration.Set(true, allowPrompt: false) &&
+            (StartupRegistration.IsElevated ? ReadRun() is null : ReadRun() == $"\"{StartupRegistration.ExePath}\""),
+            StartupRegistration.IsElevated ? "sign-in task" : "Run key");
+        Check("startup: unregister", () => !StartupRegistration.Set(false, allowPrompt: false) && ReadRun() is null);
+        StartupRegistration.Set(wasOn, allowPrompt: false);
         Check("startup: original state restored", () => StartupRegistration.IsRegistered() == wasOn, wasOn ? "was on" : "was off");
 
         // 3. Config round-trips through JSON with camelCase names the frontend reads.
@@ -66,6 +68,19 @@ internal static class SelfTest
             Check("alert API: health", () => http.GetStringAsync(url + "/health").Result.Contains("PulseNotch"));
             Check("alert API: rejects a missing token", () =>
                 http.PostAsync(url + "/notify", new StringContent("{\"title\":\"x\"}")).Result.StatusCode == System.Net.HttpStatusCode.Unauthorized);
+            Check("alert API: refuses web pages (Origin header)", () =>
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, url + "/notify") { Content = new StringContent("{\"title\":\"x\"}") };
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", api.Current!.Token);
+                req.Headers.Add("Origin", "https://example.com");
+                return http.Send(req).StatusCode == System.Net.HttpStatusCode.Forbidden;
+            });
+            Check("alert API: wrong token refused", () =>
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, url + "/notify") { Content = new StringContent("{\"title\":\"x\"}") };
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", new string('0', api.Current!.Token.Length));
+                return http.Send(req).StatusCode == System.Net.HttpStatusCode.Unauthorized;
+            });
             Check("alert API: notify with token", () =>
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, url + "/notify") { Content = new StringContent("{\"title\":\"Build done\",\"body\":\"12 passed\",\"source\":\"CI\"}") };
@@ -73,6 +88,27 @@ internal static class SelfTest
                 return http.Send(req).IsSuccessStatusCode && hub.State.Alerts.Any(a => a.Title == "Build done" && a.Body == "12 passed");
             });
         }
+        Check("stored notes, reminders and clipboard pins are encrypted", () =>
+        {
+            var f = Path.Combine(Path.GetTempPath(), $"pn-secure-{Guid.NewGuid():N}.json");
+            try
+            {
+                SecureFile.WriteText(f, "{\"note\":\"secret 123\"}");
+                return SecureFile.IsEncrypted(f) && !File.ReadAllText(f).Contains("secret") && SecureFile.ReadText(f) == "{\"note\":\"secret 123\"}";
+            }
+            finally { File.Delete(f); }
+        });
+        var netWhat = Native.NetworkCategory.Describe(out var netOk);
+        Check("phone sharing only on Private networks", () => !netWhat.StartsWith("profile unavailable"),
+            $"this PC: {netWhat} → sharing {(netOk ? "allowed" : "refused")}");
+        Check("alert actions never start programs", () =>
+            Alerts.AlertService.IsRunnable(@"C:\x\setup.exe") && Alerts.AlertService.IsRunnable("a.PS1") && Alerts.AlertService.IsRunnable("b.lnk")
+            && !Alerts.AlertService.IsRunnable("report.pdf") && !Alerts.AlertService.IsRunnable("notes.txt"));
+        Check("startup task elevated only from Program Files", () =>
+            StartupRegistration.InProtectedFolder(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PulseNotch", "PulseNotch.exe"))
+            && !StartupRegistration.InProtectedFolder(@"D:\Projects\PulseNotch\PulseNotch.exe")
+            && !StartupRegistration.InProtectedFolder(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + "Evil\\x.exe"),
+            StartupRegistration.InProtectedFolder(StartupRegistration.ExePath) ? "this copy: Program Files" : "this copy: not protected → task runs without admin");
         Check("hooks: Claude Code Stop reads the last reply", () =>
         {
             var t = Path.Combine(Path.GetTempPath(), "pulsenotch-transcript.jsonl");

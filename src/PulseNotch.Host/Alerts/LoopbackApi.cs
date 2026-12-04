@@ -30,7 +30,8 @@ public sealed class LoopbackApi : IDisposable
     public void Start(int preferredPort, bool writeInfo = true)
     {
         Stop();
-        var token = (writeInfo ? ExistingToken() : null) ?? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+        // A new token every launch: a token copied or leaked earlier stops working at the next start.
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
         foreach (var port in new[] { preferredPort, 0 })
         {
             try
@@ -80,7 +81,8 @@ public sealed class LoopbackApi : IDisposable
     private async Task Handle(TcpClient client)
     {
         using var _ = client;
-        client.ReceiveTimeout = 5000;
+        // Async reads ignore ReceiveTimeout, so a client that connects and goes quiet is cut off here.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var stream = client.GetStream();
         try
         {
@@ -89,7 +91,7 @@ public sealed class LoopbackApi : IDisposable
             var buf = new byte[1];
             while (head.Length < 16_384 && !head.ToString().EndsWith("\r\n\r\n"))
             {
-                if (await stream.ReadAsync(buf) == 0) return;
+                if (await stream.ReadAsync(buf, timeout.Token) == 0) return;
                 head.Append((char)buf[0]);
             }
             var lines = head.ToString().Split("\r\n");
@@ -105,14 +107,16 @@ public sealed class LoopbackApi : IDisposable
             var read = 0;
             while (read < len)
             {
-                var r = await stream.ReadAsync(body.AsMemory(read));
+                var r = await stream.ReadAsync(body.AsMemory(read), timeout.Token);
                 if (r == 0) break;
                 read += r;
             }
             var json = Encoding.UTF8.GetString(body, 0, read);
             // Checked after the body is read: closing a socket with unread bytes resets the connection,
             // and the caller would see a dropped connection instead of the 401.
-            if (!headers.TryGetValue("authorization", out var auth) || auth != $"Bearer {Current?.Token}")
+            // Web pages can reach 127.0.0.1 too. Hooks and scripts never send an Origin header; browsers always do.
+            if (headers.ContainsKey("origin")) { await Reply(stream, 403, "{\"error\":\"browsers are not allowed\"}"); return; }
+            if (!headers.TryGetValue("authorization", out var auth) || !TokenMatches(auth))
             {
                 await Reply(stream, 401, "{\"error\":\"missing or wrong token (see api.json)\"}");
                 return;
@@ -128,6 +132,13 @@ public sealed class LoopbackApi : IDisposable
             await Reply(stream, ok is null ? 404 : ok.Value ? 200 : 400, ok is null ? "{\"error\":\"unknown path\"}" : $"{{\"ok\":{(ok.Value ? "true" : "false")}}}");
         }
         catch (Exception ex) { Log.Warn($"Alert API request failed: {ex.Message}"); }
+    }
+
+    private bool TokenMatches(string header)
+    {
+        var expected = Encoding.UTF8.GetBytes($"Bearer {Current?.Token}");
+        var given = Encoding.UTF8.GetBytes(header);
+        return Current is not null && CryptographicOperations.FixedTimeEquals(expected, given);
     }
 
     private static async Task Reply(NetworkStream s, int code, string json)

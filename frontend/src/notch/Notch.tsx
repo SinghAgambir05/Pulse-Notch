@@ -1,5 +1,6 @@
+import { RainRipples } from "./RainRipples";
 import { AnimatePresence, motion } from "framer-motion";
-import { Battery, BatteryCharging, Bell, BellRing, LayoutGrid, Timer, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Thermometer, Volume2, Zap } from "lucide-react";
+import { CloudOff, CloudRain, Battery, BatteryCharging, Bell, BellRing, LayoutGrid, Timer, ClipboardList, Cpu, Gauge, GripVertical, Layers, MemoryStick, Mic, MicOff, Music2, Settings2, Thermometer, Volume2, Zap } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AppState, GameState, Material, MicState, TabId, TileModule } from "../bridge/types";
 import { formatDate, formatTime, use24h } from "../lib/island";
@@ -214,8 +215,23 @@ function GameStrip({ game }: { game: GameState }) {
       </span>
       {!slim && (
         <>
-          <span className="flex items-center gap-1"><Cpu size={13} className="text-ink-2" aria-hidden /><span className="num text-xs text-ink-0">{pct(game.cpu)}</span><span className="text-2xs text-ink-2">CPU</span></span>
-          <span className="flex items-center gap-1"><Zap size={13} className="text-ink-2" aria-hidden /><span className="num text-xs text-ink-0">{pct(game.gpu)}</span><span className="text-2xs text-ink-2">GPU</span></span>
+          <span className="flex items-center gap-1">
+            <Cpu size={13} className="text-ink-2" aria-hidden />
+            <span className="num text-xs text-ink-0">{pct(game.cpu)}</span>
+            <Temp
+              c={game.cpuTempC}
+              testId="game-cpu-temp"
+              missing="CPU temperature needs a sensor driver: Settings › Game strip › Set up"
+              note={game.cpuTempSource === "ACPI" ? "Board thermal zone (approximate). Settings › Game strip › Set up for the exact CPU temperature" : game.cpuTempSource === "HWiNFO" ? "From HWiNFO" : undefined}
+            />
+            <span className="text-2xs text-ink-2">CPU</span>
+          </span>
+          <span className="flex items-center gap-1">
+            <Zap size={13} className="text-ink-2" aria-hidden />
+            <span className="num text-xs text-ink-0">{pct(game.gpu)}</span>
+            <Temp c={game.gpuTempC} testId="game-gpu-temp" missing="GPU temperature isn't available" />
+            <span className="text-2xs text-ink-2">GPU</span>
+          </span>
           <span className="flex items-center gap-1">
             <MemoryStick size={13} className="text-ink-2" aria-hidden />
             <span className="num text-xs text-ink-0">{game.ramUsedGb === null ? "--" : game.ramUsedGb.toFixed(1)}</span>
@@ -225,6 +241,14 @@ function GameStrip({ game }: { game: GameState }) {
       )}
     </div>
   );
+}
+
+/** A temperature next to a load reading; warm above 80 °C, hot above 90 °C. */
+function Temp({ c, testId, missing, note }: { c: number | null | undefined; testId: string; missing: string; note?: string }) {
+  if (c === null || c === undefined)
+    return <span className="num text-xs text-ink-2" data-testid={testId} title={missing}>--°</span>;
+  const tone = c >= 90 ? "text-danger" : c >= 80 ? "text-warn" : "text-ink-1";
+  return <span className={`num text-xs ${tone}`} data-testid={testId} title={note}>{Math.round(c)}°</span>;
 }
 
 /* ---------------- Mic control (card header) ---------------- */
@@ -663,6 +687,9 @@ export function Notch() {
               exit={{ opacity: 0, y: -4, x: "-50%", transition: mt.contentExit }}
               style={{ width: "var(--notch-w-expanded)", height: "var(--notch-h-expanded)", top: "var(--notch-lift)" }}
             >
+              {state.config.notch.rain && material === "glass" && (
+                <RainRipples amount={state.config.notch.rainAmount} intensity={state.config.notch.rainStrength / 50} />
+              )}
               <header className="flex items-center justify-between gap-3">
                 <nav className="flex gap-0.5" role="tablist" aria-label="Sections">
                   {tabs.map(({ id, label, Icon }) => {
@@ -696,6 +723,18 @@ export function Notch() {
                       </span>
                       <MicControl state={state} bridge={bridge} />
                     </>
+                  )}
+                  {material === "glass" && (
+                    <button
+                      className="icon-btn pressable"
+                      aria-label={state.config.notch.rain ? "Stop the raindrops" : "Start the raindrops"}
+                      title={state.config.notch.rain ? "Stop the raindrops" : "Start the raindrops"}
+                      aria-pressed={state.config.notch.rain}
+                      onClick={() => void bridge.native.SetConfig(JSON.stringify({ ...state.config, notch: { ...state.config.notch, rain: !state.config.notch.rain } }))}
+                      data-testid="rain-toggle"
+                    >
+                      {state.config.notch.rain ? <CloudRain size={16} aria-hidden /> : <CloudOff size={16} aria-hidden />}
+                    </button>
                   )}
                   <button className="icon-btn pressable" aria-label="Open settings" title="Settings" onClick={() => bridge.native.OpenSettings()} data-testid="open-settings">
                     <Settings2 size={16} aria-hidden />

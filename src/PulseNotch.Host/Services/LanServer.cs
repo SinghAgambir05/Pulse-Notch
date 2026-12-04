@@ -19,7 +19,7 @@ namespace PulseNotch.Services;
 /// </summary>
 public sealed class LanServer : IDisposable
 {
-    public sealed record Request(string Method, string Path, Dictionary<string, string> Headers, NetworkStream Stream, CancellationToken Ct)
+    public sealed record Request(string Method, string Path, Dictionary<string, string> Headers, NetworkStream Stream, CancellationToken Ct, IPAddress? Remote)
     {
         public bool IsWebSocket => Headers.TryGetValue("upgrade", out var u) && u.Equals("websocket", StringComparison.OrdinalIgnoreCase);
     }
@@ -53,10 +53,21 @@ public sealed class LanServer : IDisposable
         }
     }
 
+    /// <summary>Why the last AddRoute returned null, in words for the user.</summary>
+    public string LastError { get; private set; } = "No Wi-Fi or Ethernet connection found.";
+
     private bool StartListener()
     {
+        // Phone links are plain HTTP on the local network. On a network Windows marks Public
+        // (café, hotel, airport), anyone else on it could read or replay them, so refuse.
+        if (!Native.NetworkCategory.IsTrusted())
+        {
+            LastError = "This Wi-Fi is set to Public in Windows, so phone sharing is off to keep your files private. On your home network, set it to Private in Settings > Network & internet.";
+            Log.Warn("LAN server refused: network profile is Public (or unknown)");
+            return false;
+        }
         _ip = LanAddress();
-        if (_ip is null) return false;
+        if (_ip is null) { LastError = "No Wi-Fi or Ethernet connection found."; return false; }
         try
         {
             _listener = new TcpListener(_ip, 0);
@@ -103,7 +114,7 @@ public sealed class LanServer : IDisposable
         var stream = client.GetStream();
         try
         {
-            if (client.Client.RemoteEndPoint is IPEndPoint rep && !IsPrivate(rep.Address)) return;
+            if (client.Client.RemoteEndPoint is not IPEndPoint rep || !IsPrivate(rep.Address) || !SameSubnet(rep.Address)) return;
             var head = await ReadHeaderAsync(stream, ct);
             var lines = head.Split("\r\n");
             var first = lines[0].Split(' ');
@@ -129,7 +140,7 @@ public sealed class LanServer : IDisposable
                 await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 301 Moved Permanently\r\nLocation: {path}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), ct);
                 return;
             }
-            await handler(new Request(first[0], path, headers, stream, ct), rest);
+            await handler(new Request(first[0], path, headers, stream, ct, (client.Client.RemoteEndPoint as IPEndPoint)?.Address), rest);
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or WebSocketException) { }
         catch (Exception ex) { Log.Warn($"LAN request failed: {ex.Message}"); }
@@ -188,6 +199,21 @@ public sealed class LanServer : IDisposable
             .OrderBy(x => x.nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 : 1)
             .ToList();
         return candidates.FirstOrDefault().addr;
+    }
+
+    // Only devices on the same local network segment as this PC (VPN peers and routed networks are refused).
+    private bool SameSubnet(IPAddress remote)
+    {
+        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
+        var ip = _ip;
+        if (ip is null) return false;
+        var mask = NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .FirstOrDefault(u => u.Address.Equals(ip))?.IPv4Mask;
+        if (mask is null) return false;
+        var m = mask.GetAddressBytes(); var a = ip.GetAddressBytes(); var b = remote.GetAddressBytes();
+        for (var i = 0; i < 4; i++) if ((a[i] & m[i]) != (b[i] & m[i])) return false;
+        return true;
     }
 
     public static bool IsPrivate(IPAddress a)

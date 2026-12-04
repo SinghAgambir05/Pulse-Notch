@@ -160,6 +160,7 @@ const TILE_NAMES: Record<TileModule, string> = { media: "Now playing", mic: "Mic
 export function Settings() {
   const { state, bridge } = useStore();
   const [draft, setDraft] = useState<Config | null>(null);
+  const [cpuSetup, setCpuSetup] = useState<string | null>(null);
   const [newRule, setNewRule] = useState("");
   const saveTimer = useRef<number>(undefined);
   const mt = motionTokens();
@@ -456,6 +457,23 @@ export function Settings() {
             <Row title="Tint" hint="The dark wash that keeps text readable over bright windows. 0 is no tint." htmlFor="glass-tint">
               <Range id="glass-tint" min={0} max={100} step={5} value={draft.notch.glassTint} unit="%" onChange={(v) => patch("notch", { glassTint: v }, true)} testId="glass-tint" />
             </Row>
+            {draft.appearanceMaterial === "glass" && (
+              <>
+                <Row title="Raindrops" hint="Drops ripple behind the open card, and wherever you press. Glass material only; off when Windows is set to reduce motion.">
+                  <Switch label="Raindrops" checked={draft.notch.rain} onChange={(v) => patch("notch", { rain: v })} testId="rain-switch" />
+                </Row>
+                {draft.notch.rain && (
+                  <>
+                    <Row title="Rain" hint="How often drops fall. 0 means only where you press." htmlFor="rain-amount">
+                      <Range id="rain-amount" min={0} max={100} step={5} value={draft.notch.rainAmount} unit="%" onChange={(v) => patch("notch", { rainAmount: v }, true)} testId="rain-amount" />
+                    </Row>
+                    <Row title="Ripple brightness" htmlFor="rain-strength">
+                      <Range id="rain-strength" min={0} max={100} step={5} value={draft.notch.rainStrength} unit="%" onChange={(v) => patch("notch", { rainStrength: v }, true)} testId="rain-strength" />
+                    </Row>
+                  </>
+                )}
+              </>
+            )}
             <Row
               title="Live glass"
               hint="Shows the real desktop through the island (Glass refracts it, Acrylic blurs it). While on, PulseNotch is left out of screenshots and screen recordings."
@@ -637,6 +655,24 @@ export function Settings() {
             </Row>
             <Row title="Default layout">
               <Segmented label="Default layout" value={draft.game.defaultMode} options={modeOptions} onChange={(v) => patch("game", { defaultMode: v })} />
+            </Row>
+            <Row
+              title="CPU temperature"
+              hint={
+                cpuSetup === "started"
+                  ? "Installer opened. Follow it in the window that appeared; the temperature shows up as soon as it finishes."
+                  : cpuSetup
+                    ? cpuSetup
+                    : "Windows only lets apps read the CPU temperature through a sensor driver. Set up installs PawnIO, the signed driver LibreHardwareMonitor uses (via winget, in a window you can follow). Until then the strip uses HWiNFO if it's running, or the board's thermal zone."
+              }
+            >
+              <button
+                className="pressable flex h-8 items-center gap-1 rounded-control border-0 bg-surface-2 px-3 text-xs text-ink-0 hover:bg-hover"
+                data-testid="cpu-temp-setup"
+                onClick={async () => setCpuSetup(await bridge.native.GameSetupCpuTemp())}
+              >
+                Set up
+              </button>
             </Row>
             <div className="py-3">
               <p className="text-sm text-ink-0">Per-game rules</p>

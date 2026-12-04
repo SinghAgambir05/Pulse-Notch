@@ -95,7 +95,7 @@ public sealed class TaskbarAppsService : IDisposable
             }
             else if (id.StartsWith("p:"))
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(id[2..]) { UseShellExecute = true });
+                ShellLaunch.AsUser(id[2..]);
             }
         }
         catch (Exception ex) { Log.Warn($"Taskbar activate failed: {ex.Message}"); }

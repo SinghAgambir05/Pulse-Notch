@@ -22,6 +22,10 @@ public sealed class FullscreenDetector : IDisposable
     public Info? Current { get; private set; }
     public event Action<Info?>? Changed;
 
+    /// <summary>One of PulseNotch's own windows became the foreground window while a fullscreen app was current.
+    /// The fullscreen app stays Current (so the game strip doesn't flicker); the game service hands focus back.</summary>
+    public event Action<IntPtr>? OwnForeground;
+
     public FullscreenDetector(Func<IntPtr[]> ownWindows)
     {
         _ownWindows = ownWindows;
@@ -33,7 +37,7 @@ public sealed class FullscreenDetector : IDisposable
     {
         if (_users++ > 0) { return; }
         _proc ??= (_, _, _, _, _, _, _) => Evaluate();
-        _hook = Win32.SetWinEventHook(Win32.EVENT_SYSTEM_FOREGROUND, Win32.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, Win32.WINEVENT_OUTOFCONTEXT | Win32.WINEVENT_SKIPOWNPROCESS);
+        _hook = Win32.SetWinEventHook(Win32.EVENT_SYSTEM_FOREGROUND, Win32.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, Win32.WINEVENT_OUTOFCONTEXT);
         _check.Start();
         Evaluate();
     }
@@ -48,6 +52,15 @@ public sealed class FullscreenDetector : IDisposable
 
     public void Evaluate()
     {
+        if (Current is not null)
+        {
+            var fg = Win32.GetForegroundWindow();
+            if (fg != Current.Hwnd && fg != IntPtr.Zero && _ownWindows().Contains(fg))
+            {
+                OwnForeground?.Invoke(fg);
+                return;
+            }
+        }
         var next = Detect();
         if (next?.Hwnd == Current?.Hwnd && next?.Pid == Current?.Pid) return;
         Current = next;

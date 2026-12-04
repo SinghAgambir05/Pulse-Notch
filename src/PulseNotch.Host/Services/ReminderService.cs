@@ -22,7 +22,7 @@ public sealed class ReminderService : IDisposable
         _hub = hub;
         try
         {
-            if (File.Exists(_path)) _items = JsonSerializer.Deserialize<List<Reminder>>(File.ReadAllText(_path), Json.Options) ?? new();
+            if (SecureFile.ReadText(_path) is { } t) _items = JsonSerializer.Deserialize<List<Reminder>>(t, Json.Options) ?? new();
         }
         catch (Exception ex) { Log.Error("reminders.json unreadable", ex); }
         _timer.Tick += (_, _) => Check();
@@ -101,7 +101,7 @@ public sealed class ReminderService : IDisposable
         try
         {
             Directory.CreateDirectory(ConfigStore.Dir);
-            File.WriteAllText(_path, JsonSerializer.Serialize(_items, Json.Options));
+            SecureFile.WriteText(_path, JsonSerializer.Serialize(_items, Json.Options));
         }
         catch (Exception ex) { Log.Error("Saving reminders failed", ex); }
     }

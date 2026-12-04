@@ -553,3 +553,44 @@
 [data-clear] .notch-pill {
   background-color: transparent;
 }
+
+/* ---------------- Widget customisation ---------------- */
+/* Background strength (0–1) and look, per widget. */
+.widget-tile { --widget-bg: 1; }
+.widget-tile[data-style="default"] { background: oklch(0.12 0.01 255 / calc(0.32 * var(--widget-bg))); }
+.widget-tile[data-style="tinted"] {
+  background: color-mix(in oklch, var(--widget-accent, var(--accent, #7dd3fc)) calc(28% * var(--widget-bg)), transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--widget-accent, var(--accent, #7dd3fc)) 35%, transparent);
+}
+.widget-tile[data-style="clear"] {
+  background: oklch(1 0 0 / calc(0.04 * var(--widget-bg)));
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.12), inset 0 1px 0 oklch(1 0 0 / 0.18);
+}
+.widget-tile[data-style="solid"] { background: oklch(0.2 0.01 255 / calc(0.92 * var(--widget-bg))); box-shadow: none; }
+[data-tone="light"] .widget-tile[data-style="default"] { background: oklch(0.2 0.02 var(--tone-hue, 255) / calc(0.06 * var(--widget-bg))); }
+[data-tone="light"] .widget-tile[data-style="solid"] { background: oklch(0.97 0.005 255 / calc(0.92 * var(--widget-bg))); }
+/* An accent colours the heading icon, big numbers and bars. */
+.widget-tile[data-accent] .widget-head svg { color: var(--widget-accent); }
+.widget-tile[data-accent] .num.text-lg { color: var(--widget-accent); }
+.widget-tile[data-accent] .bg-ink-0 { background-color: var(--widget-accent); }
+/* Bigger tiles get bigger headline numbers. */
+.widget-tile[data-size="2x2"] .num.text-lg, .widget-tile[data-size="3x2"] .num.text-lg { font-size: 2.25rem; }
+.widget-tile[data-size="1x2"] .num.text-lg { font-size: 1.75rem; }
+
+/* Edit mode: a gentle wobble, round chips to remove/configure, a corner handle to resize. */
+@keyframes widget-wobble { 0%, 100% { rotate: -0.6deg; } 50% { rotate: 0.6deg; } }
+.widget-wobble { animation: widget-wobble 0.32s ease-in-out infinite; }
+.widget-cell:nth-child(2n) .widget-wobble { animation-delay: -0.16s; }
+@media (prefers-reduced-motion: reduce) { .widget-wobble { animation: none; outline: 1px dashed oklch(1 0 0 / 0.25); outline-offset: 2px; border-radius: var(--radius-panel, 14px); } }
+.widget-chip {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; border: 0;
+  background: oklch(0.96 0 0); color: oklch(0.2 0 0); box-shadow: 0 1px 4px oklch(0 0 0 / 0.35); z-index: 2; cursor: pointer;
+}
+.widget-chip:hover { background: oklch(1 0 0); }
+.widget-resize {
+  display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; z-index: 2; cursor: nwse-resize;
+  background: oklch(0.96 0 0 / 0.9); color: oklch(0.25 0 0); box-shadow: 0 1px 4px oklch(0 0 0 / 0.35); touch-action: none;
+}
+.widget-resize:focus-visible, .widget-chip:focus-visible { outline: 2px solid var(--accent, #7dd3fc); outline-offset: 2px; }
+.widget-sheet { background: oklch(0.14 0.01 255 / 0.94); box-shadow: 0 10px 30px oklch(0 0 0 / 0.45), inset 0 0 0 1px oklch(1 0 0 / 0.08); }
+[data-tone="light"] .widget-sheet { background: oklch(0.98 0.004 255 / 0.96); }

@@ -1,5 +1,6 @@
 import { Activity, Battery, BatteryCharging, Bell, Calculator, CalendarRange, Check, Clock, CloudSun, Coins, Cpu, Globe, Hourglass, Link2, ListTodo, Pause, Play, Plus, Power, RotateCcw, StickyNote, Sunrise, Timer, Trash2, Wind, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { sizeOf } from "./layout";
 import type { Bridge } from "../../bridge/bridge";
 import type { AppState, Reminder, WidgetInstance, WidgetKind } from "../../bridge/types";
 import { formatTime, use24h } from "../../lib/island";
@@ -30,18 +31,34 @@ export const WIDGETS: Record<WidgetKind, { label: string; Icon: typeof Clock; sp
   reminders: { label: "Reminders", Icon: Bell, span: 2, hint: "Add reminders that slide in over anything." },
 };
 
+/** The widget being rendered, so every Tile can apply the user's size, style, accent and title. */
+export const InstanceCtx = createContext<WidgetInstance | null>(null);
+
 function Tile({ kind, title, children, testId }: { kind: WidgetKind; title?: string; children: ReactNode; testId?: string }) {
-  const { Icon, label, span } = WIDGETS[kind];
+  const { Icon, label } = WIDGETS[kind];
+  const w = useContext(InstanceCtx);
+  const o = w?.options ?? {};
+  const { cols, rows } = w ? sizeOf(w) : { cols: 1, rows: 1 };
+  const name = o.title?.trim() || title || label;
+  const style: CSSProperties & Record<string, string | number> = {};
+  if (o.accent) style["--widget-accent"] = o.accent;
+  if (o.opacity) style["--widget-bg"] = String(Math.max(0, Math.min(100, Number(o.opacity))) / 100);
   return (
     <section
-      className={`widget-tile flex min-h-0 flex-col rounded-panel p-3 ${span === 2 ? "col-span-2" : ""}`}
-      aria-label={title ?? label}
+      className="widget-tile flex h-full min-h-0 flex-col rounded-panel p-3"
+      data-style={o.style || "default"}
+      data-accent={o.accent ? "" : undefined}
+      data-size={`${cols}x${rows}`}
+      style={style}
+      aria-label={name}
       data-testid={testId ?? `widget-${kind}`}
     >
-      <header className="mb-1 flex items-center gap-1.5 text-2xs text-ink-1">
-        <Icon size={12} aria-hidden />
-        <span className="truncate">{title ?? label}</span>
-      </header>
+      {o.header !== "off" && (
+        <header className="widget-head mb-1 flex items-center gap-1.5 text-2xs text-ink-1">
+          <Icon size={12} aria-hidden />
+          <span className="truncate">{name}</span>
+        </header>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </section>
   );
@@ -64,13 +81,25 @@ const NeedPlace = () => <Small className="mt-auto">Set your place in Settings â€
 
 /* ---------------- widgets ---------------- */
 
-function ClockW({ state }: Ctx) {
+function ClockW({ state, w }: Ctx) {
+  const seconds = w.options.seconds === "on";
   useTicker(true, 1000);
   const now = new Date();
+  const zone = w.options.zone?.trim() || undefined;
+  const h24 = use24h(state.config, state.clock24);
+  let time = formatTime(now, h24), date = now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  try {
+    if (zone || seconds) {
+      time = now.toLocaleTimeString(undefined, { timeZone: zone, hour: h24 ? "2-digit" : "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined, hour12: !h24 });
+      date = now.toLocaleDateString(undefined, { timeZone: zone, weekday: "long", day: "numeric", month: "long" });
+    }
+  } catch {
+    date = `Unknown time zone ${zone}`;
+  }
   return (
-    <Tile kind="clock">
-      <Big>{formatTime(now, use24h(state.config, state.clock24))}</Big>
-      <Small className="mt-auto">{now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</Small>
+    <Tile kind="clock" title={zone ? zone.split("/").pop()!.replace(/_/g, " ") : undefined}>
+      <Big>{time}</Big>
+      <Small className="mt-auto">{date}</Small>
     </Tile>
   );
 }
@@ -445,23 +474,7 @@ const RENDER: Record<WidgetKind, (c: Ctx) => ReactNode> = {
 
 export function Widget(c: Ctx) {
   const R = RENDER[c.w.kind];
-  return R ? <R {...c} /> : null;
+  return R ? <InstanceCtx.Provider value={c.w}><R {...c} /></InstanceCtx.Provider> : null;
 }
 
-/** The card's Widgets tab: the user's widgets in a 3-column grid. */
-export function WidgetsPanel({ state, bridge, exclude }: { state: AppState; bridge: Bridge | null; exclude: Set<string> }) {
-  const items = state.config.widgets.items.filter((w) => !exclude.has(`widget:${w.id}`));
-  if (items.length === 0) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-center" data-testid="widgets-empty">
-        <p className="text-md font-[var(--weight-medium)] text-ink-1">No widgets</p>
-        <p className="max-w-[40ch] text-xs text-ink-2">Add clocks, weather, a to-do list, timers and more in Settings â€º Widgets.</p>
-      </div>
-    );
-  }
-  return (
-    <div className="grid h-full auto-rows-[96px] grid-cols-3 gap-2 overflow-y-auto pr-0.5" data-testid="widgets-panel">
-      {items.map((w) => <Widget key={w.id} state={state} bridge={bridge} w={w} />)}
-    </div>
-  );
-}
+export { WidgetsPanel } from "./WidgetsPanel";

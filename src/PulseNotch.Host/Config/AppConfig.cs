@@ -80,6 +80,12 @@ public sealed class AppConfig
         public bool LiveGlass { get; set; } = true;
         /// <summary>"native" = Windows' compositor blurs the desktop behind the island live; "captured" = the older screenshot + shader glass.</summary>
         public string GlassEngine { get; set; } = "native";
+        /// <summary>Raindrops rippling behind the open card.</summary>
+        public bool Rain { get; set; } = true;
+        /// <summary>How often drops fall, 0–100 (0 = only where you press).</summary>
+        public int RainAmount { get; set; } = 40;
+        /// <summary>How strongly the ripples catch the light, 0–100.</summary>
+        public int RainStrength { get; set; } = 50;
     }
     public sealed class MediaSection
     {
@@ -167,6 +173,8 @@ public sealed class AppConfig
         if (Notch.Position is not ("center" or "left" or "right")) Notch.Position = "center";
         Notch.TopOffset = Math.Clamp(Notch.TopOffset, 0, 48);
         Notch.GlassTint = Math.Clamp(Notch.GlassTint, 0, 100);
+        Notch.RainAmount = Math.Clamp(Notch.RainAmount, 0, 100);
+        Notch.RainStrength = Math.Clamp(Notch.RainStrength, 0, 100);
         if (Notch.Corners is not ("round" or "soft" or "square")) Notch.Corners = "round";
         if (Notch.Size is not ("compact" or "regular" or "large")) Notch.Size = "regular";
         if (Notch.Blur is not ("off" or "light" or "strong")) Notch.Blur = "light";

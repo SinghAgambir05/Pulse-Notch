@@ -79,7 +79,7 @@ public sealed class AppHost : ApplicationContext
 
         Hub.State.Config = Config;
         Hub.State.IsAdmin = _isAdmin;
-        StartupRegistration.RepairPathIfRegistered();
+        StartupRegistration.RepairIfRegistered();
         Hub.State.StartupRegistered = StartupRegistration.IsRegistered();
 
         _tray = new NotifyIcon
@@ -132,6 +132,7 @@ public sealed class AppHost : ApplicationContext
 
             var composition = Config.RenderMode == "composition";
             Notch = new NotchWindow(this, composition);
+            Game.ActiveChanged += (on, mode) => Notch?.SetGameMode(on, mode);
             Notch.Show();
             try
             {

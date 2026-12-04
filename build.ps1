@@ -40,6 +40,14 @@ dotnet publish "$root\src\PulseNotch.Host\PulseNotch.Host.csproj" -c Release -r 
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $out
 if ($LASTEXITCODE) { throw 'dotnet publish failed' }
 
+# A running PulseNotch locks PulseNotch.exe. Close it first; it runs as administrator (FPS counter),
+# so from a normal PowerShell that can fail, and then say so plainly instead of a file-in-use error.
+$running = Get-Process -Name PulseNotch -ErrorAction SilentlyContinue
+if ($running) {
+  Write-Host 'Closing the running PulseNotch so its exe can be replaced...'
+  try { $running | Stop-Process -Force -ErrorAction Stop; $running | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+  catch { throw "PulseNotch is running as administrator and couldn't be closed from here. Quit it from the tray icon (or run this from an administrator PowerShell), then run build.ps1 again. The new build is ready in $out." }
+}
 Copy-Item "$out\PulseNotch.exe" "$root\PulseNotch.exe" -Force
 $size = [math]::Round((Get-Item "$root\PulseNotch.exe").Length / 1MB, 1)
 Write-Host "`nBuilt $root\PulseNotch.exe ($size MB). Next: .\verify.ps1" -ForegroundColor Green

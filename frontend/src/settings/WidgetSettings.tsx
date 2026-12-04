@@ -8,20 +8,7 @@ import { Row, Segmented } from "./Settings";
 type Patch = <K extends keyof Config>(key: K, value: Partial<Config[K]>, debounce?: boolean) => void;
 const field = "h-8 rounded-[var(--radius-row)] border border-hairline-strong bg-surface-2 px-2 text-xs text-ink-0";
 
-/** Per-kind options, edited inline under each widget. */
-const OPTIONS: Partial<Record<WidgetKind, { key: string; label: string; placeholder: string; type?: string }[]>> = {
-  worldclock: [{ key: "zones", label: "Time zones", placeholder: "Europe/London, America/New_York, Asia/Tokyo" }],
-  countdown: [
-    { key: "title", label: "Name", placeholder: "Exams" },
-    { key: "date", label: "Date", placeholder: "", type: "date" },
-  ],
-  ping: [{ key: "host", label: "Host", placeholder: "1.1.1.1" }],
-  website: [{ key: "url", label: "Website", placeholder: "github.com" }],
-  currency: [
-    { key: "from", label: "From", placeholder: "USD" },
-    { key: "to", label: "To (up to 3)", placeholder: "INR, EUR" },
-  ],
-};
+import { OPTIONS } from "../notch/widgets/options";
 
 type Place = { name: string; latitude: number; longitude: number; admin1?: string; country?: string };
 

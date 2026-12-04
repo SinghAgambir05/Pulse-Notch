@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX manifest for the Microsoft Store build. make-msix.ps1 fills in the three values that
+  come from Partner Center (Product identity page) after you reserve the name "PulseNotch":
+    __IDENTITY_NAME__      Package/Identity/Name           e.g. 12345AgambirSingh.PulseNotch
+    __PUBLISHER__          Package/Identity/Publisher      e.g. CN=1A2B3C4D-....
+    __PUBLISHER_DISPLAY__  Package/Properties/PublisherDisplayName
+  The Store re-signs the package with Microsoft's certificate, so you don't need your own.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap desktop rescap">
+
+  <Identity Name="__IDENTITY_NAME__" Publisher="__PUBLISHER__" Version="__VERSION__" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>PulseNotch</DisplayName>
+    <PublisherDisplayName>__PUBLISHER_DISPLAY__</PublisherDisplayName>
+    <Logo>Images\StoreLogo.png</Logo>
+    <Description>A dynamic island for Windows: media, alerts from your apps and AI agents, widgets and a game FPS strip.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="PulseNotch" Executable="PulseNotch.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="PulseNotch"
+        Description="A dynamic island for Windows"
+        BackgroundColor="transparent"
+        Square150x150Logo="Images\Square150x150Logo.png"
+        Square44x44Logo="Images\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Images\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Lets Windows start PulseNotch at sign-in (shown under Settings > Apps > Startup). -->
+        <desktop:Extension Category="windows.startupTask">
+          <desktop:StartupTask TaskId="PulseNotchStartup" Enabled="false" DisplayName="PulseNotch" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

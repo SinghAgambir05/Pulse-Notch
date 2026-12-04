@@ -9,6 +9,10 @@ const gpuArgs = process.env.PW_SOFTWARE_GL === "1"
   ? ["--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
   : ["--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"]; // software only as a fallback
 
+// Its own port, and never "reuse" whatever already answers there: 4173 is Vite's default preview port,
+// so another project's preview (a portfolio site, say) could be running on it and get tested instead.
+const port = Number(process.env.PW_PORT || 47173);
+
 export default defineConfig({
   testDir: "./tests",
   outputDir: "./test-results",
@@ -25,7 +29,7 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: `http://127.0.0.1:${port}`,
     trace: "retain-on-failure",
     launchOptions: {
       executablePath,
@@ -33,9 +37,9 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: "npm run build && npx vite preview --port 4173 --strictPort",
-    url: "http://localhost:4173",
-    reuseExistingServer: true,
+    command: `npm run build && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`,
+    url: `http://127.0.0.1:${port}`,
+    reuseExistingServer: false,
     timeout: 120_000,
   },
   projects: [

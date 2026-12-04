@@ -53,7 +53,10 @@ public sealed class GameService : IDisposable
     private bool _lhmFailed;
 
     private TraceEventSession? _etw;
-    private long _presents;
+    // Present timestamps (ms, from the event itself). Real-time ETW hands events over in bursts, about once
+    // a second, so counting arrivals per timer tick swings wildly (0, 40, 200…). The event's own timestamp
+    // says when the game presented, so the rate is measured over the frames' real spacing instead.
+    private readonly List<double> _presentTimes = new();
     private DateTime _lastPresentAt;
     private bool _etwFailed;
     private readonly bool _isAdmin;
@@ -70,7 +73,7 @@ public sealed class GameService : IDisposable
     public void Configure(AppConfig.GameSection cfg)
     {
         _cfg = cfg;
-        if (_gamePid != 0) Publish(fullRefresh: false);
+        if (_gamePid != 0) { Publish(fullRefresh: false); ActiveChanged?.Invoke(true, ModeFor(_gameExe)); }
     }
 
     public void Start()
@@ -78,6 +81,7 @@ public sealed class GameService : IDisposable
         if (_started) return;
         _started = true;
         _fullscreen.Changed += OnFullscreen;
+        _fullscreen.OwnForeground += OnOwnForeground;
         _fullscreen.Acquire();
         OnFullscreen(_fullscreen.Current);
     }
@@ -88,6 +92,7 @@ public sealed class GameService : IDisposable
         {
             _started = false;
             _fullscreen.Changed -= OnFullscreen;
+            _fullscreen.OwnForeground -= OnOwnForeground;
             _fullscreen.Release();
         }
         EndGame();
@@ -105,11 +110,36 @@ public sealed class GameService : IDisposable
         BeginGame(info.Pid, info.Exe);
     }
 
+    /// <summary>When a click on the island was the user's, it may keep focus; otherwise PulseNotch never keeps it.</summary>
+    public static DateTime LastIslandClickUtc;
+
+    /// <summary>
+    /// A PulseNotch window became the foreground window while a game is running. Windows (and the NVIDIA
+    /// driver's "Background Application Max Frame Rate") then treat the game as a background app and cap it.
+    /// Unless the user just clicked the island, give focus straight back to the game.
+    /// </summary>
+    private void OnOwnForeground(IntPtr own)
+    {
+        var game = _fullscreen.Current;
+        if (game is null || _gamePid == 0) return;
+        if ((DateTime.UtcNow - LastIslandClickUtc).TotalSeconds < 2) return;
+        var ok = Win32.SetForegroundWindow(game.Hwnd);
+        if ((DateTime.UtcNow - _lastFocusLog).TotalSeconds > 10)
+        {
+            _lastFocusLog = DateTime.UtcNow;
+            Log.Warn($"PulseNotch window ({Win32.ClassName(own)}) took focus during {game.Exe}; gave it back: {ok}");
+        }
+    }
+    private DateTime _lastFocusLog;
+
+    /// <summary>Game on/off and its strip mode ("full", "slim", "hidden"), for the island window.</summary>
+    public event Action<bool, string>? ActiveChanged;
+
     private void BeginGame(uint pid, string exe)
     {
         _gamePid = pid;
         _gameExe = exe;
-        Interlocked.Exchange(ref _presents, 0);
+        lock (_presentTimes) _presentTimes.Clear();
         _lastPresentAt = DateTime.MinValue;
         Win32.GetSystemTimes(out var idle, out var kernel, out var user);
         _lastIdle = idle.Value;
@@ -118,17 +148,23 @@ public sealed class GameService : IDisposable
         _sample.Start();
         Log.Info($"Game strip on for {exe} ({pid})");
         Publish(fullRefresh: true);
+        ActiveChanged?.Invoke(true, ModeFor(exe));
     }
 
     private void EndGame()
     {
         if (_gamePid == 0 && !_hub.State.Game.Active) return;
+        // Say what took the screen, so focus problems show up in the log.
+        var fg = Win32.GetForegroundWindow();
+        Win32.GetWindowThreadProcessId(fg, out var fgPid);
+        Log.Info($"Game strip off for {_gameExe} (foreground now {Path.GetFileName(Win32.ProcessPath(fgPid) ?? "?")} / {Win32.ClassName(fg)})");
         _gamePid = 0;
         _gameExe = "";
         _sample.Stop();
         StopEtw();
         _hub.State.Game = GameState.Inactive;
         _hub.Publish("game", _hub.State.Game);
+        ActiveChanged?.Invoke(false, "");
     }
 
     private string ModeFor(string exe) =>
@@ -157,52 +193,177 @@ public sealed class GameService : IDisposable
             _ramTotal = mem.ullTotalPhys / 1073741824.0;
             _ramUsed = (mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0;
         }
-        // GPU
-        _gpu = ReadGpu();
+        // GPU load and temperatures (worker thread; the values land on the next tick)
+        ReadSensorsInBackground();
         // FPS
-        var frames = Interlocked.Exchange(ref _presents, 0);
+        double? measured;
+        lock (_presentTimes) measured = FpsFromPresents(_presentTimes);
         if (!_isAdmin || _etwFailed) { _fps = null; _fpsReason = "needs-admin"; }
-        else if (frames > 0) { _fps = frames; _fpsReason = null; }
-        else { _fps = null; _fpsReason = (DateTime.UtcNow - _lastPresentAt).TotalSeconds > 3 ? "no-present" : _fpsReason; }
+        else if ((DateTime.UtcNow - _lastPresentAt).TotalSeconds > 3) { _fps = null; _fpsReason = "no-present"; }
+        else if (measured is not null) { _fps = Math.Round(measured.Value); _fpsReason = null; }
 
+        // Diagnostics: a line every 5 s so frame-rate problems can be matched to what PulseNotch was doing.
+        if (++_samples % 5 == 0)
+        {
+            var fg = Win32.GetForegroundWindow();
+            Win32.GetWindowThreadProcessId(fg, out var fgPid);
+            Log.Info($"Game {_gameExe}: {(_fps is null ? _fpsReason ?? "no fps" : $"{_fps:0} fps")}, game has focus: {fgPid == _gamePid}, CPU {_cpuTemp?.ToString() ?? "-"}°C, GPU {_gpuTemp?.ToString() ?? "-"}°C");
+        }
         Publish(fullRefresh: false);
+    }
+    private int _samples;
+
+    /// <summary>
+    /// Frames per second over the last second of presents, from their timestamps (ms, ascending):
+    /// (frames − 1) ÷ time between the first and last of them. Null until there are two frames.
+    /// </summary>
+    public static double? FpsFromPresents(IReadOnlyList<double> times)
+    {
+        if (times.Count < 2) return null;
+        var last = times[^1];
+        var i = times.Count - 1;
+        while (i > 0 && times[i - 1] >= last - 1000) i--;
+        var span = last - times[i];
+        var frames = times.Count - 1 - i;
+        if (frames < 1 || span <= 0) return null;
+        return frames * 1000.0 / span;
     }
 
     private void Publish(bool fullRefresh)
     {
         if (_gamePid == 0) return;
         if (fullRefresh) { _fps = null; _fpsReason = _isAdmin ? null : "needs-admin"; }
-        _hub.State.Game = new GameState(true, _gameExe, ModeFor(_gameExe), _fps, _fpsReason, _cpu, _gpu, _ramUsed, _ramTotal);
+        _hub.State.Game = new GameState(true, _gameExe, ModeFor(_gameExe), _fps, _fpsReason, _cpu, _gpu, _ramUsed, _ramTotal, _cpuTemp, _gpuTemp, _cpuTempSource);
         _hub.Publish("game", _hub.State.Game);
     }
 
-    private double? ReadGpu()
+    // Sensors (GPU load, GPU and CPU temperature) are read on a worker thread: opening LibreHardwareMonitor
+    // and updating the CPU can take a moment, and the UI thread must never wait on it.
+    private double? _gpuTemp, _cpuTemp;
+    private string? _cpuTempSource;
+    private int _fallbackTick;
+    private int _sensorBusy;
+    private bool _cpuTempMissingLogged;
+
+    private void ReadSensorsInBackground()
     {
-        if (_lhmFailed) return null;
+        if (_lhmFailed || Interlocked.Exchange(ref _sensorBusy, 1) == 1) return;
+        Task.Run(() =>
+        {
+            try { ReadSensors(); }
+            finally { Interlocked.Exchange(ref _sensorBusy, 0); }
+        });
+    }
+
+    private void ReadSensors()
+    {
         try
         {
-            if (_lhm is null)
+            var lhm = _lhm;
+            if (lhm is null)
             {
-                _lhm = new Computer { IsGpuEnabled = true };
-                _lhm.Open();
+                // CPU temperatures need the PawnIO driver (installed by tools like LibreHardwareMonitor and
+                // Fan Control, or by Settings › Game strip › Set up). Without it, CpuTempFallback is used.
+                lhm = new Computer { IsGpuEnabled = true, IsCpuEnabled = true };
+                lhm.Open();
+                _lhm = lhm;
             }
-            double? best = null;
-            var ordered = _lhm.Hardware.OrderBy(h => h.HardwareType == HardwareType.GpuIntel ? 1 : 0);
-            foreach (var hw in ordered)
+            double? load = null, gpuTemp = null, cpuTemp = null;
+            // Discrete GPUs first: that's the one the game runs on.
+            foreach (var hw in lhm.Hardware.Where(IsGpu).OrderBy(h => h.HardwareType == HardwareType.GpuIntel ? 1 : 0))
             {
                 hw.Update();
-                var load = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core")
-                           ?? hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name.StartsWith("D3D 3D", StringComparison.Ordinal));
-                if (load?.Value is float v) { best = v; break; }
+                var l = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core")
+                        ?? hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name.StartsWith("D3D 3D", StringComparison.Ordinal));
+                var t = Temp(hw, "GPU Core", "GPU Hot Spot");
+                if (l?.Value is null && t is null) continue;
+                load = l?.Value;
+                gpuTemp = t;
+                break;
             }
-            return best;
+            foreach (var hw in lhm.Hardware.Where(h => h.HardwareType == HardwareType.Cpu))
+            {
+                hw.Update();
+                // Intel: "CPU Package"; AMD: "Core (Tctl/Tdie)"; else the hottest core.
+                cpuTemp = Temp(hw, "CPU Package", "Core (Tctl/Tdie)", "Core (Tctl)", "Core Max", "Core Average")
+                          ?? hw.Sensors.Where(s => s.SensorType == SensorType.Temperature && s.Value is > 0).Select(s => (double?)s.Value).Max();
+                if (cpuTemp is not null) break;
+            }
+            string? source = cpuTemp is null ? null : "sensor";
+            if (cpuTemp is null && _fallbackTick++ % 2 == 0)
+            {
+                // No PawnIO driver: HWiNFO's shared memory if it's running, else the ACPI thermal zone.
+                (cpuTemp, source) = CpuTempFallback.Read();
+            }
+            else if (cpuTemp is null) { cpuTemp = _cpuTemp; source = _cpuTempSource; } // keep last fallback reading between polls
+            if (cpuTemp is null && !_cpuTempMissingLogged)
+            {
+                _cpuTempMissingLogged = true;
+                Log.Info("CPU temperature unavailable: no PawnIO driver, HWiNFO shared memory or ACPI thermal zone");
+            }
+            else if (source is not null && source != _cpuTempSource) Log.Info($"CPU temperature from {source}");
+            _gpu = load;
+            _gpuTemp = gpuTemp;
+            _cpuTemp = cpuTemp;
+            _cpuTempSource = source;
         }
         catch (Exception ex)
         {
-            Log.Warn($"GPU sensors unavailable: {ex.Message}");
+            Log.Warn($"Hardware sensors unavailable: {ex.Message}");
             _lhmFailed = true;
-            return null;
         }
+    }
+
+    /// <summary>
+    /// One-click CPU temperature: installs the PawnIO driver (signed, the one LibreHardwareMonitor uses) with
+    /// winget in a visible window, only when the user presses the button. Sensors reopen when it finishes.
+    /// </summary>
+    public string SetUpCpuTemperature()
+    {
+        try
+        {
+            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "winget",
+                Arguments = "install --id namazso.PawnIO -e --source winget",
+                UseShellExecute = true,
+            });
+            if (p is null) return "Couldn't start winget.";
+            p.EnableRaisingEvents = true;
+            p.Exited += (_, _) =>
+            {
+                Log.Info($"PawnIO install finished (exit {p.ExitCode})");
+                ResetSensors();
+            };
+            Log.Info("PawnIO install started (winget)");
+            return "started";
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"PawnIO install couldn't start: {ex.Message}");
+            return "winget isn't available. Install PawnIO from pawnio.eu, then restart PulseNotch.";
+        }
+    }
+
+    /// <summary>Reopen the hardware sensors (after a driver install), so the CPU temperature can appear.</summary>
+    public void ResetSensors()
+    {
+        var old = Interlocked.Exchange(ref _lhm, null);
+        try { old?.Close(); } catch { }
+        _lhmFailed = false;
+        _cpuTempMissingLogged = false;
+    }
+
+    private static bool IsGpu(IHardware h) => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
+
+    private static double? Temp(IHardware hw, params string[] names)
+    {
+        foreach (var n in names)
+        {
+            var s = hw.Sensors.FirstOrDefault(x => x.SensorType == SensorType.Temperature && x.Name == n);
+            if (s?.Value is float v && v > 0 && v < 150) return Math.Round(v);
+        }
+        return null;
     }
 
     private void StartEtw()
@@ -223,7 +384,15 @@ public sealed class GameService : IDisposable
                 var id = (int)data.ID;
                 if ((data.ProviderGuid == DxgiProvider && id == 42) || (data.ProviderGuid == D3D9Provider && id == 1))
                 {
-                    Interlocked.Increment(ref _presents);
+                    var ts = data.TimeStampRelativeMSec;
+                    lock (_presentTimes)
+                    {
+                        _presentTimes.Add(ts);
+                        // Keep the last 2 s of frames.
+                        var cut = 0;
+                        while (cut < _presentTimes.Count && _presentTimes[cut] < ts - 2000) cut++;
+                        if (cut > 0) _presentTimes.RemoveRange(0, cut);
+                    }
                     _lastPresentAt = DateTime.UtcNow;
                 }
             };

@@ -73,6 +73,8 @@ public sealed class HostApi
     public string ConnectionStatus() => JsonSerializer.Serialize(PulseNotch.Alerts.Hooks.Statuses(), Json.Options);
     public string ConnectionPreview(string tool, bool connect) => PulseNotch.Alerts.Hooks.Preview(tool, connect);
     public string ConnectionApply(string tool, bool connect) => PulseNotch.Alerts.Hooks.Apply(tool, connect);
+    /// <summary>Starts the PawnIO driver install (winget, visible window). Returns "started" or a reason it couldn't.</summary>
+    public string GameSetupCpuTemp() => _app.Game.SetUpCpuTemperature();
     public string PickFolder()
     {
         using var dlg = new FolderBrowserDialog { Description = "Pick a folder to watch for new files", UseDescriptionForTitle = true };

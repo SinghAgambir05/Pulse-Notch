@@ -109,6 +109,9 @@ export interface GameState {
   gpu: number | null; // %
   ramUsedGb: number | null;
   ramTotalGb: number | null;
+  cpuTempC?: number | null; // °C; null when the sensor isn't readable (CPU needs the PawnIO driver)
+  gpuTempC?: number | null;
+  cpuTempSource?: "sensor" | "HWiNFO" | "ACPI" | null;
 }
 
 export interface TaskbarApp {
@@ -165,6 +168,9 @@ export interface Config {
     tabs: TabEntry[];
     hideFromCapture: boolean;
     glassTint: number;
+    rain: boolean; // raindrop ripples behind the open card
+    rainAmount: number; // 0–100, how often drops fall
+    rainStrength: number; // 0–100, how bright the ripples are
     toggleHotkey: string;
     hideHotkey: string;
     playPauseHotkey: string;
@@ -295,6 +301,8 @@ export interface NativeApi {
   ConnectionStatus(): Promise<string>;
   ConnectionPreview(tool: string, connect: boolean): Promise<string>;
   ConnectionApply(tool: string, connect: boolean): Promise<string>;
+  /** Opens the PawnIO driver install (winget). "started", or why it couldn't. */
+  GameSetupCpuTemp(): Promise<string>;
   PickFolder(): Promise<string>;
   ListScreens(): Promise<string>;
   OpenSettings(): Promise<void>;

@@ -258,7 +258,7 @@ public sealed class ClipboardService : NativeWindow, IDisposable
         {
             Directory.CreateDirectory(ConfigStore.Dir);
             var pins = _items.Where(i => i.Pinned && i.Kind != "image").ToList();
-            File.WriteAllText(_pinsPath, JsonSerializer.Serialize(pins, Json.Options));
+            SecureFile.WriteText(_pinsPath, JsonSerializer.Serialize(pins, Json.Options));
         }
         catch (Exception ex) { Log.Warn($"Saving pins failed: {ex.Message}"); }
     }
@@ -267,9 +267,10 @@ public sealed class ClipboardService : NativeWindow, IDisposable
     {
         try
         {
-            if (!File.Exists(_pinsPath)) return;
-            var pins = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_pinsPath), Json.Options);
+            if (SecureFile.ReadText(_pinsPath) is not { } text) return;
+            var pins = JsonSerializer.Deserialize<List<Entry>>(text, Json.Options);
             if (pins is not null) _items.AddRange(pins.Where(p => p.Pinned));
+            if (!SecureFile.IsEncrypted(_pinsPath)) SavePins();
         }
         catch (Exception ex) { Log.Warn($"Loading pins failed: {ex.Message}"); }
     }

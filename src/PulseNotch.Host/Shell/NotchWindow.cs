@@ -167,7 +167,8 @@ public sealed class NotchWindow : Form
         Win32.GetMonitorInfo(mon, ref mi);
         Win32.GetDpiForMonitor(mon, 0, out var dpi, out _);
         var scale = (dpi == 0 ? 96 : dpi) / 96.0;
-        int w = (int)Math.Round(LogicalWidth * scale), h = (int)Math.Round(LogicalHeight * scale);
+        // In a fullscreen game the window shrinks to the strip, so as little of the game as possible sits under it.
+        int w = (int)Math.Round(LogicalWidth * scale), h = (int)Math.Round((_gameMode ? GameLogicalHeight : LogicalHeight) * scale);
         // Left/right: the page pins the island to that side of this window, so the window hugs the edge.
         int margin = (int)Math.Round(16 * scale);
         int x = _app.Config.Notch.Position switch
@@ -201,7 +202,9 @@ public sealed class NotchWindow : Form
                 return;
             case Win32.WM_MOUSEACTIVATE:
                 // Hovering or clicking the pill never steals focus from a game. The expanded card may take focus (Esc, Tab).
-                m.Result = new IntPtr(_expanded ? Win32.MA_ACTIVATE : Win32.MA_NOACTIVATE);
+                // During a game it never activates at all: an active PulseNotch window makes the game a "background"
+                // app, and drivers cap background apps (NVIDIA's Background Application Max Frame Rate).
+                m.Result = new IntPtr(_expanded && !_app.Hub.State.Game.Active ? Win32.MA_ACTIVATE : Win32.MA_NOACTIVATE);
                 return;
             case Win32.WM_SETCURSOR when _comp is not null && (Win32.LoWord(m.LParam) == Win32.HTCLIENT):
                 Win32.SetCursor(_cursor);
@@ -255,7 +258,11 @@ public sealed class NotchWindow : Form
             var tme = new Win32.TRACKMOUSEEVENT { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32.TRACKMOUSEEVENT>(), dwFlags = Win32.TME_LEAVE, hwndTrack = Handle };
             _trackingLeave = Win32.TrackMouseEvent(ref tme);
         }
-        if (msg is Win32.WM_LBUTTONDOWN or Win32.WM_RBUTTONDOWN or Win32.WM_MBUTTONDOWN or Win32.WM_XBUTTONDOWN) Win32.SetCapture(Handle);
+        if (msg is Win32.WM_LBUTTONDOWN or Win32.WM_RBUTTONDOWN or Win32.WM_MBUTTONDOWN or Win32.WM_XBUTTONDOWN)
+        {
+            Win32.SetCapture(Handle);
+            PulseNotch.Services.GameService.LastIslandClickUtc = DateTime.UtcNow;
+        }
         if (msg is Win32.WM_LBUTTONUP or Win32.WM_RBUTTONUP or Win32.WM_MBUTTONUP or Win32.WM_XBUTTONUP) Win32.ReleaseCapture();
 
         try { _comp!.SendMouseInput((CoreWebView2MouseEventKind)msg, vkeys, mouseData, pt); }
@@ -429,6 +436,32 @@ public sealed class NotchWindow : Form
     // ---------------- state from the page ----------------
 
     /// <summary>Live glass runs for Glass and Acrylic when enabled in Settings; Solid needs no backdrop.</summary>
+    private bool _gameMode;
+    private bool _gameHidden;
+    private const int GameLogicalHeight = 96;
+
+    /// <summary>
+    /// Fullscreen game on/off. Any window covering a game can make the graphics driver treat the game as a
+    /// background app (NVIDIA's Background Application Max Frame Rate caps it hard), and a live blur over it
+    /// makes Windows compose every game frame. So during a game: no blur or capture, a window only as tall as
+    /// the strip, and no window at all when the strip is set to hidden.
+    /// </summary>
+    public void SetGameMode(bool on, string mode)
+    {
+        var hide = on && mode == "hidden";
+        if (on == _gameMode && hide == _gameHidden) return;
+        _gameMode = on;
+        if (hide != _gameHidden)
+        {
+            _gameHidden = hide;
+            if (hide) Hide();
+            else if (_app.Config.Notch.Enabled) Show();
+        }
+        ApplyLiveGlass();
+        DockToTop();
+        Log.Info(on ? $"Game mode: {(hide ? "island off" : "strip only, no glass")}" : "Game mode off");
+    }
+
     public void ApplyLiveGlass()
     {
         _backdrop?.SetHideAlways(_app.Config.Notch.HideFromCapture);
@@ -438,8 +471,8 @@ public sealed class NotchWindow : Form
         var clear = material == "glass" && n.Blur == "off";
         // Native glass: Windows draws the blur live behind the island, so nothing needs capturing.
         var native = UsesNativeGlass;
-        _glass?.SetEnabled(native && !clear, material == "acrylic" || n.Blur == "strong" ? 1f : 0.62f);
-        _backdrop?.SetEnabled(n.LiveGlass && material != "solid" && !clear && !native);
+        _glass?.SetEnabled(native && !clear && !_gameMode, material == "acrylic" || n.Blur == "strong" ? 1f : 0.62f);
+        _backdrop?.SetEnabled(n.LiveGlass && material != "solid" && !clear && !native && !_gameMode);
     }
 
     /// <summary>True when the Windows compositor draws the glass blur (supported, chosen in Settings, and a see-through material).</summary>
@@ -456,8 +489,8 @@ public sealed class NotchWindow : Form
     /// <summary>Hide shortcut: tucks the island away until pressed again (not saved).</summary>
     public void ToggleHidden()
     {
-        if (Visible) Hide();
-        else if (_app.Config.Notch.Enabled) { Show(); DockToTop(); }
+        if (Visible) { Hide(); Log.Info("Island hidden (shortcut)"); }
+        else if (_app.Config.Notch.Enabled) { Show(); DockToTop(); Log.Info("Island shown (shortcut)"); }
     }
 
     public void SetExpanded(bool expanded)
@@ -466,7 +499,8 @@ public sealed class NotchWindow : Form
         if (expanded) _backdrop?.Now();
         // Allow keyboard focus (Esc, Tab) only while the card is open; the pill never takes focus.
         var style = Win32.GetWindowLong(Handle, Win32.GWL_EXSTYLE);
-        Win32.SetWindowLong(Handle, Win32.GWL_EXSTYLE, expanded ? style & ~Win32.WS_EX_NOACTIVATE : style | Win32.WS_EX_NOACTIVATE);
+        var focusable = expanded && !_app.Hub.State.Game.Active;
+        Win32.SetWindowLong(Handle, Win32.GWL_EXSTYLE, focusable ? style & ~Win32.WS_EX_NOACTIVATE : style | Win32.WS_EX_NOACTIVATE);
         if (_view is null) return;
         try
         {

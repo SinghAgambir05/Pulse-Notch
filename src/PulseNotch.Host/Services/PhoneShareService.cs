@@ -44,7 +44,7 @@ public sealed class PhoneShareService : IDisposable
         _fileName = Path.GetFileName(path);
         _minutes = minutes;
         var url = _server.AddRoute("d", HandleFile, out var token);
-        if (url is null) return Set(new PhoneShare("error", null, _fileName, null, 0, "No Wi-Fi or Ethernet connection found."));
+        if (url is null) return Set(new PhoneShare("error", null, _fileName, null, 0, _server.LastError));
         _prefix = "d";
         _token = token;
         ArmTimer();
@@ -99,20 +99,39 @@ public sealed class PhoneShareService : IDisposable
     {
         Stop(publish: false);
         _minutes = minutes;
+        lock (_padGate) { _padOwner = null; _padOpen = false; }
         var url = _server.AddRoute("t", HandleTrackpad, out var token);
-        if (url is null) return Set(new PhoneShare("error", null, null, null, 0, "No Wi-Fi or Ethernet connection found.", "trackpad"));
+        if (url is null) return Set(new PhoneShare("error", null, null, null, 0, _server.LastError, "trackpad"));
         _prefix = "t";
         _token = token;
         ArmTimer();
         return Set(new PhoneShare("waiting", url, null, ExpiresAt(), 0, null, "trackpad"));
     }
 
+    private readonly object _padGate = new();
+    private System.Net.IPAddress? _padOwner;
+    private bool _padOpen;
+
     private async Task HandleTrackpad(LanServer.Request r, string rest)
     {
         if (rest == "ws")
         {
+            // This socket moves the mouse and clicks as PulseNotch (administrator). The first phone to
+            // connect owns the session: other devices, and a second socket, are turned away.
+            bool refused;
+            lock (_padGate)
+            {
+                refused = _padOpen || (_padOwner is not null && !_padOwner.Equals(r.Remote));
+                if (!refused) { _padOwner = r.Remote; _padOpen = true; }
+            }
+            if (refused)
+            {
+                Log.Warn($"Trackpad: refused {r.Remote} (session belongs to {_padOwner})");
+                await LanServer.Respond(r.Stream, 403, "Forbidden", r.Ct);
+                return;
+            }
             var ws = await LanServer.AcceptWebSocket(r);
-            if (ws is null) return;
+            if (ws is null) { lock (_padGate) _padOpen = false; return; }
             Ui.Post(() => { ArmTimer(); Set(_hub.State.Phone with { Status = "connected", ExpiresAt = ExpiresAt() }); });
             var buf = new byte[4096];
             try
@@ -126,6 +145,7 @@ public sealed class PhoneShareService : IDisposable
             }
             finally
             {
+                lock (_padGate) _padOpen = false;
                 Ui.Post(() => { if (_hub.State.Phone is { Kind: "trackpad", Status: "connected" }) Set(_hub.State.Phone with { Status = "waiting" }); });
             }
             return;

@@ -36,7 +36,7 @@ public sealed record NotificationsState(string Access, IReadOnlyList<MirroredNot
 
 public sealed record GameState(
     bool Active, string App, string Mode, double? Fps, string? FpsUnavailableReason,
-    double? Cpu, double? Gpu, double? RamUsedGb, double? RamTotalGb)
+    double? Cpu, double? Gpu, double? RamUsedGb, double? RamTotalGb, double? CpuTempC = null, double? GpuTempC = null, string? CpuTempSource = null)
 {
     public static readonly GameState Inactive = new(false, "", "full", null, null, null, null, null, null);
 }

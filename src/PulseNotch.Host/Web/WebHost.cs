@@ -105,6 +105,6 @@ public static class WebHost
     private static void OpenExternal(string uri)
     {
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var u) || (u.Scheme != "https" && u.Scheme != "http")) return;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.ToString()) { UseShellExecute = true }); } catch { }
+        try { Native.ShellLaunch.AsUser(u.AbsoluteUri); } catch { }
     }
 }

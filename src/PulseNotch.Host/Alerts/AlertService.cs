@@ -76,19 +76,32 @@ public sealed class AlertService
                     if (Native.Win32.IsIconic(hwnd)) Native.Win32.ShowWindow(hwnd, 9);
                     Native.Win32.SetForegroundWindow(hwnd);
                     break;
-                case "open" when File.Exists(arg) || Directory.Exists(arg):
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(arg) { UseShellExecute = true });
+                case "open" when (File.Exists(arg) && !IsRunnable(arg)) || Directory.Exists(arg):
+                    OpenAsUser(arg);
                     break;
                 case "reveal" when File.Exists(arg):
-                    System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{arg}\"");
+                    Native.ShellLaunch.Reveal(arg);
                     break;
-                case "url" when arg.StartsWith("https://", StringComparison.OrdinalIgnoreCase):
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(arg) { UseShellExecute = true });
+                case "url" when Uri.TryCreate(arg, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp):
+                    OpenAsUser(u.AbsoluteUri);
+                    break;
+                default:
+                    Log.Warn($"Alert action refused: {verb}");
                     break;
             }
         }
         catch (Exception ex) { Log.Warn($"Alert action failed: {ex.Message}"); }
     }
+
+    private static void OpenAsUser(string target) => Native.ShellLaunch.AsUser(target);
+
+    // Alerts come from other programs. They may open documents and folders, never start programs or scripts.
+    private static readonly HashSet<string> Runnable = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+        ".hta", ".msi", ".msp", ".msix", ".appx", ".appinstaller", ".lnk", ".url", ".reg", ".cpl", ".jar", ".application", ".scf", ".inf", ".dll", ".sys",
+    };
+    internal static bool IsRunnable(string path) => Runnable.Contains(Path.GetExtension(path));
 
     private static string Trim(string? s, int max)
     {

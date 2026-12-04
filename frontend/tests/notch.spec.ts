@@ -221,8 +221,11 @@ test.describe("notch", () => {
     await waitSettled(page);
     await page.screenshot({ path: `screenshots/${info.project.name}-game-full.png`, clip: await notchClip(page) });
 
+    await expect(page.getByTestId("game-gpu-temp")).toHaveText("--°"); // sensor not readable
     await mock(page, "setGame", true, "full", true);
     await expect(page.getByTestId("game-fps")).toHaveText("237");
+    await expect(page.getByTestId("game-cpu-temp")).toHaveText("67°");
+    await expect(page.getByTestId("game-gpu-temp")).toHaveText("71°");
 
     await mock(page, "setGame", true, "slim", true);
     await expect(page.getByTestId("game-strip")).toHaveAttribute("data-mode", "slim");
@@ -1003,5 +1006,143 @@ test.describe("native glass", () => {
     await expect(page.getByTestId("native-glass-switch")).toBeVisible();
     await page.goto("/?view=settings");
     await expect(page.getByTestId("native-glass-switch")).toHaveCount(0);
+  });
+});
+
+test.describe("cpu temperature", () => {
+  test("Set up opens the driver install and says what happens next", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/?view=settings");
+    await page.getByTestId("cpu-temp-setup").click();
+    await expect(page.getByText("Installer opened.")).toBeVisible();
+    const log = await page.evaluate(() => (window as unknown as { __pulseMock: { log(): string[] } }).__pulseMock.log());
+    expect(log.some((l) => String(l).includes("GameSetupCpuTemp"))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("raindrops", () => {
+  test("rain ripples run while the card is open and stop when it closes", async ({ page }) => {
+    const errors = trackErrors(page);
+    await page.goto("/");
+    await waitSettled(page);
+    await expect(page.getByTestId("rain")).toHaveCount(0);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await expect(page.getByTestId("rain")).toHaveCount(1);
+    await page.mouse.move(10, 600);
+    await expect(page.getByTestId("card")).toHaveCount(0);
+    await expect(page.getByTestId("rain")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("the cloud button in the open card stops and restarts the rain", async ({ page }) => {
+    await page.goto("/");
+    await waitSettled(page);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("rain")).toHaveCount(1);
+    await page.getByTestId("rain-toggle").click();
+    await expect(page.getByTestId("rain")).toHaveCount(0);
+    await expect(page.getByTestId("rain-toggle")).toHaveAttribute("aria-pressed", "false");
+    await page.getByTestId("rain-toggle").click();
+    await expect(page.getByTestId("rain")).toHaveCount(1);
+  });
+
+  test("Raindrops can be turned off in Settings", async ({ page }) => {
+    await page.goto("/?view=settings");
+    await page.getByTestId("rain-switch").click();
+    await expect(page.getByTestId("rain-amount")).toHaveCount(0);
+    await page.goto("/?notch.rain=false");
+    await waitSettled(page);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("card")).toBeVisible();
+    await expect(page.getByTestId("rain")).toHaveCount(0);
+  });
+});
+
+test.describe("widget customisation", () => {
+  const items = (page: Page) => page.evaluate(() => (window as unknown as { __pulseMock: { config(): { widgets: { items: { id: string; kind: string; options: Record<string, string> }[] } } } }).__pulseMock.config().widgets.items);
+  const open = async (page: Page, widgets: string) => {
+    await page.goto(`/?notch.lastTab=widgets&widgets=${widgets}`);
+    await page.getByTestId("notch").hover();
+    await expect(page.getByTestId("widgets-panel")).toBeVisible();
+  };
+
+  test("edit mode: resize, restyle, retitle, schedule, add and remove — all saved", async ({ page }) => {
+    const errors = trackErrors(page);
+    await open(page, "clock,calculator,uptime");
+    await page.getByTestId("widgets-edit").click();
+    await expect(page.getByTestId("widgets-panel")).toHaveAttribute("data-editing", "");
+
+    // Resize with the keyboard on the corner handle: 1x1 → 2x1 → 2x2.
+    await page.getByTestId("resize-w0").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(async () => (await items(page))[0].options.size).toBe("2x1");
+    await page.getByTestId("resize-w0").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await items(page))[0].options.size).toBe("2x2");
+    await expect(page.getByTestId("widget-clock")).toHaveAttribute("data-size", "2x2");
+
+    // Settings: look, accent, title, seconds.
+    await page.getByTestId("settings-w0").click();
+    await page.getByTestId("editor-style").getByRole("radio", { name: "Tinted" }).click();
+    await page.getByTestId("editor-accent").getByRole("radio", { name: "#f472b6" }).click();
+    await page.getByTestId("editor-title").fill("Chennai");
+    await expect(page.getByTestId("widget-clock")).toHaveAttribute("data-style", "tinted");
+    await expect(page.getByTestId("widget-clock")).toContainText("Chennai");
+    const o = (await items(page))[0].options;
+    expect(o).toMatchObject({ style: "tinted", accent: "#f472b6", title: "Chennai" });
+
+    // Show only in a window that excludes now: hidden once editing ends.
+    const now = new Date();
+    const later = (h: number) => `${String((now.getHours() + h) % 24).padStart(2, "0")}:00`;
+    await page.getByTestId("editor-schedule").getByRole("radio", { name: "Between" }).click();
+    await page.getByTestId("editor-from").fill(later(2));
+    await page.getByTestId("editor-to").fill(later(3));
+    await page.getByTestId("widget-editor-close").click();
+
+    // Add and remove.
+    await page.getByTestId("widgets-add").click();
+    await page.getByTestId("pick-battery").click();
+    await expect.poll(async () => (await items(page)).map((w) => w.kind)).toEqual(["clock", "calculator", "uptime", "battery"]);
+    await page.getByTestId("remove-w1").click();
+    await expect.poll(async () => (await items(page)).map((w) => w.kind)).toEqual(["clock", "uptime", "battery"]);
+
+    await page.getByTestId("widgets-edit").click(); // Done
+    await expect(page.getByTestId("widget-clock")).toHaveCount(0); // outside its time window
+    await expect(page.getByTestId("widget-uptime")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test("drag a widget to move it, and drag its corner to resize it", async ({ page }) => {
+    await open(page, "clock,calculator,uptime");
+    await page.getByTestId("widgets-edit").click();
+    const a = (await page.getByTestId("cell-w2").boundingBox())!;
+    const b = (await page.getByTestId("cell-w0").boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 10, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await items(page)).map((w) => w.id)).toEqual(["w2", "w0", "w1"]);
+    await waitSettled(page); // let the tiles finish sliding into their new places before measuring
+    await page.waitForTimeout(500);
+
+    const h = (await page.getByTestId("resize-w1").boundingBox())!;
+    const cell = (await page.getByTestId("cell-w1").boundingBox())!;
+    await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(h.x + cell.width + 20, h.y + cell.height + 40, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(async () => (await items(page)).find((w) => w.id === "w1")!.options.size).toBe("2x2");
+  });
+
+  test("hold a widget to start editing", async ({ page }) => {
+    await open(page, "clock,uptime");
+    const c = (await page.getByTestId("cell-w1").boundingBox())!;
+    await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+    await expect(page.getByTestId("widgets-panel")).toHaveAttribute("data-editing", "");
   });
 });

@@ -15,7 +15,14 @@
     <ApplicationIcon>Assets\PulseNotch.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <Product>PulseNotch</Product>
-    <Company>PulseNotch (personal build)</Company>
+    <Company>Agambir Singh Jammu</Company>
+    <Authors>Agambir Singh Jammu</Authors>
+    <Copyright>Copyright © 2026 Agambir Singh Jammu</Copyright>
+    <AssemblyTitle>PulseNotch</AssemblyTitle>
+    <Description>PulseNotch – a dynamic island for Windows</Description>
+    <FileVersion>1.0.0.0</FileVersion>
+    <NeutralLanguage>en</NeutralLanguage>
+    <Deterministic>true</Deterministic>
 
     <!-- Single self-contained exe -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -36,13 +43,14 @@
 
   <ItemGroup>
     <!-- Floating patch/minor versions: resolve the newest stable release at restore time. -->
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
-    <PackageReference Include="NAudio.Wasapi" Version="2.2.*" />
-    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.*" />
-    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.*" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.30" />
     <!-- Brightness via WMI (WmiMonitorBrightness). Kept on the same major as LibreHardwareMonitorLib's
          dependency (>= 10.0.2) so NuGet never sees a downgrade (NU1605). -->
-    <PackageReference Include="System.Management" Version="10.0.*" />
+    <PackageReference Include="System.Management" Version="10.0.15" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
   <!-- The built frontend ships inside the exe. Run `npm run build` in ../../frontend first (build.ps1 does). -->

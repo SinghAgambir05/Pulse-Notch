@@ -48,7 +48,7 @@ const defaultConfig = (): Config => ({
       { id: "media", visible: true }, { id: "widgets", visible: true }, { id: "clipboard", visible: true }, { id: "shelf", visible: true },
       { id: "alerts", visible: true }, { id: "levels", visible: true },
     ],
-    hideFromCapture: false, glassTint: 100, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
+    hideFromCapture: false, glassTint: 100, rain: true, rainAmount: 40, rainStrength: 50, toggleHotkey: "Ctrl+Alt+N", hideHotkey: "Ctrl+Alt+H", playPauseHotkey: "Ctrl+Alt+P",
   },
   media: { enabled: true, lyrics: false, hiddenApps: [], progressStyle: "line", artGlow: true, pillTitle: false },
   alerts: { enabled: true, attention: true, downloads: true, watchFolders: [], seconds: 6, apiPort: 47615 },
@@ -246,6 +246,10 @@ export function createMockBridge(): Bridge {
     async ConnectionPreview(tool: string, connect: boolean) {
       return connect ? `In C:\\Users\\you\\.${tool}\\settings, add the PulseNotch hooks.` : `Remove the PulseNotch hooks from ${tool}.`;
     },
+    async GameSetupCpuTemp() {
+      mockLog.push("GameSetupCpuTemp");
+      return "started";
+    },
     async ConnectionApply(tool: string, connect: boolean) {
       const c = connections.find((x) => x.tool === tool);
       if (c) c.connected = connect;
@@ -440,7 +444,7 @@ export function createMockBridge(): Bridge {
     },
     setGame(active: boolean, mode: "full" | "slim" | "hidden" = "full", admin = false) {
       state.game = active
-        ? { active, app: "cs2.exe", mode, fps: admin ? 237 : null, fpsUnavailableReason: admin ? null : "needs-admin", cpu: 41, gpu: 88, ramUsedGb: 11.4, ramTotalGb: 32 }
+        ? { active, app: "cs2.exe", mode, fps: admin ? 237 : null, fpsUnavailableReason: admin ? null : "needs-admin", cpu: 41, gpu: 88, ramUsedGb: 11.4, ramTotalGb: 32, cpuTempC: 67, gpuTempC: admin ? 71 : null, cpuTempSource: "sensor" }
         : { ...state.game, active: false };
       emit({ type: "game", payload: clone(state.game) });
     },

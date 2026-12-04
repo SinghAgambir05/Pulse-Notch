@@ -16,7 +16,7 @@ public sealed class DataStore
 
     public DataStore()
     {
-        try { _root = File.Exists(_path) ? JsonNode.Parse(File.ReadAllText(_path)) as JsonObject ?? new() : new(); }
+        try { _root = SecureFile.ReadText(_path) is { } t ? JsonNode.Parse(t) as JsonObject ?? new() : new(); if (File.Exists(_path) && !SecureFile.IsEncrypted(_path)) Flush(); }
         catch (Exception ex) { Log.Error("data.json unreadable; starting empty", ex); _root = new(); }
     }
 
@@ -44,7 +44,7 @@ public sealed class DataStore
         {
             Directory.CreateDirectory(ConfigStore.Dir);
             var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, _root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            SecureFile.WriteText(tmp, _root.ToJsonString());
             File.Move(tmp, _path, true);
         }
         catch (Exception ex) { Log.Error("Saving data.json failed", ex); }
