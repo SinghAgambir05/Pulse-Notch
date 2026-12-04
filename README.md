@@ -2,7 +2,7 @@
 
 # PulseNotch
 
-**A glass island at the top of your Windows screen for music, mic mute, clipboard history, files and game stats.**
+**A glass island at the top of your Windows screen for music, AI agent alerts, widgets, clipboard history, files and game stats.**
 
 [![Build](https://github.com/SinghAgambir05/Pulse-Notch/actions/workflows/build.yml/badge.svg)](https://github.com/SinghAgambir05/Pulse-Notch/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/SinghAgambir05/Pulse-Notch?label=download)](https://github.com/SinghAgambir05/Pulse-Notch/releases/latest)
@@ -19,13 +19,14 @@ PulseNotch sits as a small pill at the top centre of your screen. Hover it and i
 
 1. Go to [**Releases**](https://github.com/SinghAgambir05/Pulse-Notch/releases/latest) and download `PulseNotch.exe`.
 2. Double-click it. There's no installer, and you don't need to install .NET or anything else.
+   For **Start with Windows as administrator** (needed for the FPS counter), put it in `C:\Program Files\PulseNotch\` first. PulseNotch only creates an administrator startup task from there, because only administrators can change files in that folder.
 3. Hover the top centre of your screen.
 
 That's it. To change anything, run `PulseNotch.exe` again while it's already running, or use the PulseNotch icon in the system tray. Either one opens Settings.
 
 **First launch, things you might see:**
 
-- **"Windows protected your PC" (SmartScreen).** The exe isn't code-signed yet, so Windows doesn't recognise it. Click **More info › Run anyway**.
+- **"Windows protected your PC" (SmartScreen).** The exe isn't code-signed yet, so Windows doesn't recognise it. Click **More info › Run anyway**. A Microsoft Store version, signed by Microsoft, is being prepared so this warning goes away.
 - **"PulseNotch needs the Microsoft Edge WebView2 Runtime."** Windows 11 already has it. Some Windows 10 PCs don't, and PulseNotch offers to open Microsoft's download page. Install it, then start PulseNotch again.
 - **A Windows Firewall prompt the first time you send a file to your phone.** Allow **Private networks** only. The phone features only talk to devices on your own Wi-Fi.
 
@@ -56,11 +57,27 @@ That's it. To change anything, run `PulseNotch.exe` again while it's already run
 </tr>
 <tr>
 <td><b>Mic mute.</b> <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd> mutes your mic for every app at once, even inside a fullscreen game. The pill shows it's muted and how long the mic has been in use.</td>
-<td><b>Game strip.</b> In a fullscreen game the island shrinks into a strip with CPU, GPU and RAM. FPS appears when PulseNotch runs as administrator. Set per game: full, slim or hidden.</td>
+<td><b>Game strip.</b> In a fullscreen game the island shrinks into a strip with FPS, CPU and GPU load and temperatures, and RAM. FPS appears when PulseNotch runs as administrator. Set per game: full, slim or hidden. The strip stays out of the game's way, so NVIDIA's background frame limit never kicks in.</td>
+</tr>
+<tr>
+<td><img src="docs/images/alert.png" alt="Alert reading Claude Code finished, PulseNotch, all 120 tests pass"></td>
+<td><img src="docs/images/raindrops.png" alt="Raindrop ripples spreading across the glass card"></td>
+</tr>
+<tr>
+<td><b>AI agent alerts.</b> Claude Code, Codex, Antigravity or any app: when it finishes or needs you, the island slides out and tells you. Click to jump to it.</td>
+<td><b>Raindrops.</b> Drops fall on the open glass card and ripple out, and every press makes its own ripple. Turn it off with the cloud button in the card, or tune amount and strength in Settings › Appearance.</td>
 </tr>
 </table>
 
-**Widgets.** The Widgets tab holds the tiles you pick in Settings › Widgets, and any of them can be pinned to the desktop:
+<img src="docs/images/widgets.png" alt="Widgets tab in edit mode with remove, settings and resize handles on each tile" width="640">
+
+**Widgets.** The Widgets tab holds the tiles you pick, and any of them can be pinned to the desktop. Press **Edit** (or hold a tile) to:
+- **Move** a tile by dragging it, and **resize** it from its corner (1×1 up to 3×2, or with the arrow keys).
+- **Restyle** it: glass, tinted, clear or solid, with an accent colour, opacity and its own title.
+- **Schedule** it: show a tile only between the times you set, say 9 to 12 for a morning to-do list.
+- **Add or remove** tiles right there, without opening Settings.
+
+The tiles:
 - **Time:** clock and world clock.
 - **Outdoors:** weather, air quality, and sun & moon.
 - **Notes and lists:** to-do list, quick note, countdown and reminders.
@@ -110,6 +127,8 @@ Everything below is in **Settings › Island**:
 
 **Themes** (Settings › Appearance): Liquid glass, Candy glass, Acrylic, Black, Graphite, Pure white, Rosé, Lavender, Peach and Sakura.
 
+**Glass options:** Windows live blur (the system's own backdrop, the smoothest), tint, background blur on or off, and raindrops.
+
 ## Three materials
 
 <img src="docs/images/materials.png" alt="The same card in Glass, Acrylic and Solid">
@@ -143,11 +162,15 @@ Everything stays on your PC. There's no account and no telemetry. PulseNotch onl
 - **Lyrics:** [LRCLIB](https://lrclib.net).
 - **Ping and website checks:** the hosts you choose.
 
-The alert API listens on 127.0.0.1 only and needs a token from `%AppData%\PulseNotch\api.json`, so nothing else on your network can send you alerts.
+The alert API listens on 127.0.0.1 only, needs a token from `%AppData%\PulseNotch\api.json` that changes every launch, and refuses requests from web pages, so nothing else can send you alerts.
 
-- Clipboard history lives in memory. Only items you pin are saved to disk.
+- Clipboard history lives in memory. Only items you pin are saved to disk, and copies from password managers are never kept.
+- Your pins, notes, to-dos and reminders are **encrypted** on disk with Windows' own data protection for your account.
 - Live glass pictures of your screen are used immediately and never saved or sent anywhere.
-- Send to phone and the trackpad only accept devices on your local network, with a one-time link.
+- Send to phone and the trackpad only work on networks Windows marks as **Private** (never café or hotel Wi-Fi), only accept devices on the same network, and use a one-time link. The trackpad locks to the first phone that connects.
+- When PulseNotch runs as administrator, links, files and apps it opens still start with your normal rights.
+
+Details, and how to report a security problem: [SECURITY.md](SECURITY.md).
 
 Your settings, pins, to-dos, notes, reminders and log are in `%AppData%\PulseNotch`.
 
@@ -155,13 +178,15 @@ Your settings, pins, to-dos, notes, reminders and log are in `%AppData%\PulseNot
 
 - **Notifications tab:** Windows only lets packaged (MSIX) apps read notifications, so the tab explains this instead of mirroring them. Everything else works from the plain exe.
 - **FPS needs administrator.** Without it the strip shows `FPS --`. CPU, GPU and RAM always work.
+- **CPU temperature** needs a small signed driver (PawnIO). Settings › Game strip › CPU temperature › **Set up** installs it with winget. PulseNotch can also read HWiNFO's shared memory if you already run it.
+- **Raindrops need a graphics card.** On PCs without one (or over remote desktop) they stay off so the island stays smooth.
 - **Brightness on external monitors:** most desktop monitors don't let Windows change their brightness, and PulseNotch says so instead of failing silently.
 - **Phone trackpad and admin windows:** Windows blocks injected input to windows running as administrator unless PulseNotch also runs as administrator.
 
 ## Uninstall
 
 1. Turn off **Start with Windows** in Settings, then right-click the PulseNotch icon in the system tray › **Quit PulseNotch**.
-2. Delete `PulseNotch.exe`.
+2. Delete `PulseNotch.exe` (and `C:\Program Files\PulseNotch` if you put it there).
 3. Optionally, delete `%AppData%\PulseNotch` to remove your settings.
 
 ## Build it yourself
@@ -174,6 +199,8 @@ cd Pulse-Notch
 .\build.ps1             # builds the UI, runs the tests, produces .\PulseNotch.exe
 .\build.ps1 -SkipTests  # same, without the browser tests
 .\verify.ps1            # self-test, idle CPU and RAM, and a checklist to try by hand
+.\build-and-run.cmd     # build, install to Program Files and start (asks for admin once)
+.\verify-security.cmd   # same, then the self-test on the installed copy
 ```
 
 **How it's built:**
@@ -182,6 +209,7 @@ cd Pulse-Notch
 - The UI is React, TypeScript, Tailwind and Framer Motion, rendered in WebView2 and embedded in the exe.
 - Glass is [liquidGL](https://github.com/naughtyduk/liquidGL).
 - Every push builds and tests the exe on Windows with GitHub Actions. Pushing a `v*` tag publishes a release.
+- `packaging/msix/` builds the Microsoft Store package (`make-msix.ps1`).
 
 Architecture, the native bridge, test details and design notes are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

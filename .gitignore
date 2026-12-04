@@ -19,3 +19,4 @@ push-log.txt
 tag-release.cmd
 push-update.cmd
 build-log.txt
+Claude outputs/

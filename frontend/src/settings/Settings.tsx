@@ -459,7 +459,7 @@ export function Settings() {
             </Row>
             {draft.appearanceMaterial === "glass" && (
               <>
-                <Row title="Raindrops" hint="Drops ripple behind the open card, and wherever you press. Glass material only; off when Windows is set to reduce motion.">
+                <Row title="Raindrops" hint="Drops ripple behind the open card, and wherever you press. Glass material only; off when Windows is set to reduce motion, or on PCs without a graphics card.">
                   <Switch label="Raindrops" checked={draft.notch.rain} onChange={(v) => patch("notch", { rain: v })} testId="rain-switch" />
                 </Row>
                 {draft.notch.rain && (
